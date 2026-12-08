@@ -1,8 +1,24 @@
-import { parseInternalLink, type PaseoInternalLinkTarget } from "@getpaseo/protocol/internal-link";
+import { randomUUID } from "node:crypto";
+import {
+  buildDraftDeepLinkRoute,
+  parseDraftDeepLink,
+  type DesktopDeepLinkTarget,
+} from "@getpaseo/protocol/agent-deep-link";
+import { buildInternalLinkRoute, parseInternalLink } from "@getpaseo/protocol/internal-link";
 
-export function parseInternalLinkFromArgv(argv: string[]): PaseoInternalLinkTarget | null {
+export function desktopDeepLinkRoute(target: DesktopDeepLinkTarget): string {
+  return "draftId" in target ? buildDraftDeepLinkRoute(target) : buildInternalLinkRoute(target);
+}
+
+export function parseDesktopDeepLink(input: string): DesktopDeepLinkTarget | null {
+  const draft = parseDraftDeepLink(input);
+  if (draft) return { ...draft, draftId: randomUUID() };
+  return parseInternalLink(input.replace(/^paseo-review:/i, "paseo:"));
+}
+
+export function parseInternalLinkFromArgv(argv: string[]): DesktopDeepLinkTarget | null {
   for (const arg of argv) {
-    const target = parseInternalLink(arg);
+    const target = parseDesktopDeepLink(arg);
     if (target) {
       return target;
     }
@@ -10,7 +26,7 @@ export function parseInternalLinkFromArgv(argv: string[]): PaseoInternalLinkTarg
   return null;
 }
 
-export class InternalNavigationInbox<TTarget = PaseoInternalLinkTarget> {
+export class InternalNavigationInbox<TTarget = DesktopDeepLinkTarget> {
   private readonly readyWindows = new Set<number>();
   private readonly pendingByWindow = new Map<number, TTarget>();
 

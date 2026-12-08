@@ -12,6 +12,7 @@ import {
   isPlanningAgentMode,
   PLAN_MODE_FEATURE_ID,
   resolveNonPlanningModeId,
+  selectableComposerModes,
 } from "@/agent-controls/policy";
 import type { CommandCenterContribution, CommandCenterIcon } from "./contributions";
 import { COMMAND_CENTER_MODELS_SUBLIST_ID, COMMAND_CENTER_PROFILES_SUBLIST_ID } from "./sublist";
@@ -324,8 +325,8 @@ function buildThinkingGroup(source: AgentControlContributionSource): CommandCent
 function buildModeGroup(source: AgentControlContributionSource): CommandCenterChoiceGroup {
   const modes = source.modes;
   const choices = modes
-    ? modes.options
-        .filter((mode) => !isPlanningAgentMode(mode))
+    ? selectableComposerModes(source.provider, modes.options)
+        .filter((mode) => source.provider === "claude" || !isPlanningAgentMode(mode))
         .map(
           (mode): CommandCenterChoice => ({
             id: mode.id,
@@ -355,8 +356,18 @@ function toggleChoices(input: {
   turnOff(): void | Promise<void>;
 }): CommandCenterChoice[] {
   const states = [
-    { id: "on", label: input.source.labels.on, selected: input.isOn, select: input.turnOn },
-    { id: "off", label: input.source.labels.off, selected: !input.isOn, select: input.turnOff },
+    {
+      id: "on",
+      label: input.source.labels.on,
+      selected: input.isOn,
+      select: input.turnOn,
+    },
+    {
+      id: "off",
+      label: input.source.labels.off,
+      selected: !input.isOn,
+      select: input.turnOff,
+    },
   ];
   return states.map((state) => ({
     id: state.id,
@@ -383,7 +394,7 @@ function buildPlanModeGroup(source: AgentControlContributionSource): CommandCent
       turnOn: () => onSetOption(PLAN_MODE_FEATURE_ID, true),
       turnOff: () => onSetOption(PLAN_MODE_FEATURE_ID, false),
     });
-  } else if (source.modes) {
+  } else if (source.modes && source.provider !== "claude") {
     const modes = source.modes;
     const planMode = modes.options.find(isPlanningAgentMode);
     const offModeId = resolveNonPlanningModeId(modes.options, modes.defaultModeId);

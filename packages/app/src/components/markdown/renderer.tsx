@@ -8,13 +8,13 @@ import {
   type AssistantFileLinkSource,
 } from "@/assistant-file-links";
 import { useStableEvent } from "@/hooks/use-stable-event";
+import { ChatImageLightbox, type ChatImageTarget } from "@/components/chat-image-lightbox";
 import { matchCommandLink, useAgentCommandHints, type CommandHints } from "@/agent-commands";
 import { useForgeShorthand } from "@/git/forge-shorthand";
 import { classifyLink } from "@getpaseo/protocol/link-classification";
 import { pluginOverviewUrl } from "@getpaseo/protocol/plugin-overview";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { useOptionalToast } from "@/contexts/toast-context";
-import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
 import type { Theme } from "@/styles/theme";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
@@ -32,6 +32,7 @@ import {
 import { MarkdownStreamingContext } from "./streaming-context";
 import { useMarkdownSource, type MarkdownImageContext } from "./images";
 import { useMarkdownOccurrenceContext } from "./occurrence-context";
+import { MarkdownImageMenu } from "./image-menu";
 
 import { MermaidFence, splitMermaidFences } from "./fence/mermaid";
 
@@ -98,6 +99,7 @@ function pickMarkdownStyle({
 }
 
 export interface MarkdownRendererProps extends MarkdownImageContext {
+  imageDraftKey?: string;
   text: string;
   compact?: boolean;
   /** Muted text colour. Compact surfaces only. */
@@ -228,6 +230,7 @@ const MarkdownPart = memo(function MarkdownPart({
   commandHints = null,
   occurrenceKey: _occurrenceKey,
   imageOccurrence,
+  imageDraftKey,
   ...imageContext
 }: MarkdownPartProps & { commandHints?: CommandHints | null }) {
   const httpsOnly = destinations === "https";
@@ -240,19 +243,20 @@ const MarkdownPart = memo(function MarkdownPart({
     if (!streaming || preStabilized) return text;
     return (stabilizerRef.current ??= createStreamingMarkdownStabilizer()).stabilize(text);
   }, [streaming, preStabilized, text]);
-  const { markdown, imageSources, linkRecognition, linkSource } = useMarkdownSource(
-    stabilizedText,
-    resolveHostImageContext(destinations, imageContext, environment),
-    {
-      commandNames: commandHints?.names,
-      forgeReferencePattern: activeForgeShorthand?.pattern,
-      destinations,
-    },
-    imageOccurrence,
-  );
+  const { markdown, imageSources, imageAttachments, linkRecognition, linkSource } =
+    useMarkdownSource(
+      stabilizedText,
+      resolveHostImageContext(destinations, imageContext, environment),
+      {
+        commandNames: commandHints?.names,
+        forgeReferencePattern: activeForgeShorthand?.pattern,
+        destinations,
+      },
+      imageOccurrence,
+    );
   const { t } = useTranslation();
   const toast = useOptionalToast();
-  const [image, setImage] = useState<ImageLightboxSource | null>(null);
+  const [image, setImage] = useState<ChatImageTarget | null>(null);
   // What a link is, for pressing it and for its menu alike.
   const readLink = useStableEvent(({ url, sourceType }: LinkPressEvent): ReadMarkdownLink => {
     if (streaming && url === PENDING_MARKDOWN_LINK) return { kind: "inert" };
@@ -298,7 +302,13 @@ const MarkdownPart = memo(function MarkdownPart({
     return { kind: "path", source: link.source, inspection, workspace };
   });
   const pressImage = useStableEvent(({ url }: { url: string }) => {
-    if (url !== PENDING_MARKDOWN_IMAGE) setImage({ type: "uri", uri: url });
+    if (url !== PENDING_MARKDOWN_IMAGE)
+      setImage({
+        source: imageAttachments[url]
+          ? { type: "attachment", metadata: imageAttachments[url] }
+          : { type: "uri", uri: url },
+        draftKey: imageDraftKey,
+      });
   });
   const closeImage = useStableEvent(() => setImage(null));
   const isCompactLayout = useIsCompactFormFactor();
@@ -310,33 +320,35 @@ const MarkdownPart = memo(function MarkdownPart({
   return (
     <MarkdownStreamingContext.Provider value={streaming}>
       <LinkMenu describeLink={describeLink}>
-        <MarkdownBlockStack imageSources={imageSources}>
-          {segments.map((segment) =>
-            segment.kind === "mermaid" ? (
-              <MermaidFence key={`${segment.kind}:${segment.id}`} code={segment.source} />
-            ) : (
-              <MarkdownText
-                key={`${segment.kind}:${segment.id}`}
-                markdown={segment.source}
-                uniProps={pickMarkdownStyle({ compact, muted, isCompactLayout })}
-                flavor="github"
-                selectable={selectable}
-                md4cFlags={softBreaks === "join" ? JOINED_SOFT_BREAKS_MD4C_FLAGS : MD4C_FLAGS}
-                linkRecognition={linkRecognition}
-                enableTaskListItemToggle={false}
-                enableLinkPreview={false}
-                enableBlockContextMenu={false}
-                // JS reveal owns pacing; native fade animation is a separate experiment.
-                streamingAnimation={false}
-                onLinkPress={pressLink}
-                onImagePress={pressImage}
-                renderers={isWeb ? WEB_RENDERERS : undefined}
-              />
-            ),
-          )}
-        </MarkdownBlockStack>
+        <MarkdownImageMenu draftKey={imageDraftKey} imageAttachments={imageAttachments}>
+          <MarkdownBlockStack imageSources={imageSources}>
+            {segments.map((segment) =>
+              segment.kind === "mermaid" ? (
+                <MermaidFence key={`${segment.kind}:${segment.id}`} code={segment.source} />
+              ) : (
+                <MarkdownText
+                  key={`${segment.kind}:${segment.id}`}
+                  markdown={segment.source}
+                  uniProps={pickMarkdownStyle({ compact, muted, isCompactLayout })}
+                  flavor="github"
+                  selectable={selectable}
+                  md4cFlags={softBreaks === "join" ? JOINED_SOFT_BREAKS_MD4C_FLAGS : MD4C_FLAGS}
+                  linkRecognition={linkRecognition}
+                  enableTaskListItemToggle={false}
+                  enableLinkPreview={false}
+                  enableBlockContextMenu={false}
+                  // JS reveal owns pacing; native fade animation is a separate experiment.
+                  streamingAnimation={false}
+                  onLinkPress={pressLink}
+                  onImagePress={pressImage}
+                  renderers={isWeb ? WEB_RENDERERS : undefined}
+                />
+              ),
+            )}
+          </MarkdownBlockStack>
+        </MarkdownImageMenu>
       </LinkMenu>
-      {image ? <AttachmentLightbox source={image} onClose={closeImage} /> : null}
+      {image ? <ChatImageLightbox target={image} onClose={closeImage} /> : null}
     </MarkdownStreamingContext.Provider>
   );
 });

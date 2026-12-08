@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { AgentMode } from "@getpaseo/protocol/agent-types";
 import type { AgentProviderDefinition } from "@getpaseo/protocol/provider-manifest";
-import { isUnattendedMode, resolveAgentControlsMode, resolveNextAgentModeId } from "./mode";
+import {
+  isUnattendedMode,
+  resolveAgentControlsMode,
+  resolveAgentModeShortcut,
+  resolveNextAgentModeId,
+} from "./mode";
 
 const PLAN_MODE = { id: "plan", label: "Plan" } satisfies AgentMode;
 
@@ -10,6 +15,56 @@ const MODES = [
   { id: "build", label: "Build" },
   { id: "full-access", label: "Full Access" },
 ] satisfies AgentMode[];
+
+describe("resolveAgentModeShortcut", () => {
+  it.each([false, true])("toggles Codex planning from %s without changing permissions", (value) => {
+    expect(
+      resolveAgentModeShortcut({
+        provider: "codex",
+        planMode: value,
+        modeOptions: MODES,
+        selectedMode: "full-access",
+      }),
+    ).toEqual({ type: "feature", featureId: "plan_mode", value: !value });
+  });
+
+  it("does not change Codex permissions when planning is unavailable", () => {
+    expect(
+      resolveAgentModeShortcut({
+        provider: "codex",
+        planMode: undefined,
+        modeOptions: MODES,
+        selectedMode: "build",
+      }),
+    ).toBeNull();
+  });
+
+  it.each([
+    ["plan", "bypassPermissions"],
+    ["bypassPermissions", "plan"],
+    ["default", "plan"],
+  ])("cycles Claude from %s to %s", (selectedMode, modeId) => {
+    expect(
+      resolveAgentModeShortcut({
+        provider: "claude",
+        planMode: undefined,
+        modeOptions: [...MODES, { id: "bypassPermissions", label: "Bypass" }],
+        selectedMode,
+      }),
+    ).toEqual({ type: "mode", modeId });
+  });
+
+  it("keeps mode cycling for other providers", () => {
+    expect(
+      resolveAgentModeShortcut({
+        provider: "opencode",
+        planMode: undefined,
+        modeOptions: MODES,
+        selectedMode: "build",
+      }),
+    ).toEqual({ type: "mode", modeId: "full-access" });
+  });
+});
 
 describe("resolveAgentControlsMode", () => {
   it("uses ready mode when no controlled agent controls are provided", () => {
@@ -53,9 +108,12 @@ describe("resolveNextAgentModeId", () => {
   });
 
   it("wraps from the last mode to the first mode", () => {
-    expect(resolveNextAgentModeId({ modeOptions: MODES, selectedMode: "full-access" })).toBe(
-      "plan",
-    );
+    expect(
+      resolveNextAgentModeId({
+        modeOptions: MODES,
+        selectedMode: "full-access",
+      }),
+    ).toBe("plan");
   });
 
   it("treats an empty selection as the visible first mode", () => {
@@ -63,9 +121,12 @@ describe("resolveNextAgentModeId", () => {
   });
 
   it("treats a stale selection as the visible first mode", () => {
-    expect(resolveNextAgentModeId({ modeOptions: MODES, selectedMode: "deleted-mode" })).toBe(
-      "build",
-    );
+    expect(
+      resolveNextAgentModeId({
+        modeOptions: MODES,
+        selectedMode: "deleted-mode",
+      }),
+    ).toBe("build");
   });
 
   it("returns null when there are fewer than two modes", () => {

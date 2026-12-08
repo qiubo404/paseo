@@ -262,6 +262,7 @@ export function createAntigravityProvider(): ProviderRegistration {
           return !recurringSchedule;
         },
       },
+      autoAcceptNativeModes: [{ id: "plan", description: "Approve tool requests without asking." }],
       autoAcceptMode: {
         mode: fullAccessMode,
         nativeMode: "default",

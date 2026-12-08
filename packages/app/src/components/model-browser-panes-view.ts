@@ -361,11 +361,11 @@ function resolveActiveKey(
 }
 
 function resolveInitialRailKey(input: ModelPickerInput): string {
-  const selected = input.providers.find((provider) => provider.id === input.selectedProvider);
-  if (selected) return selected.id;
-  if (resolveModelPickerLayout(input) === "twoPane" && (input.profiles?.length ?? 0) > 0) {
+  if (resolveModelPickerLayout(input) === "twoPane" && input.profiles !== null) {
     return MODEL_PICKER_PROFILES_RAIL_KEY;
   }
+  const selected = input.providers.find((provider) => provider.id === input.selectedProvider);
+  if (selected) return selected.id;
   const ready = input.providers.find((provider) => provider.modelSelection.kind === "models");
   return (ready ?? input.providers[0])?.id ?? MODEL_PICKER_PROFILES_RAIL_KEY;
 }

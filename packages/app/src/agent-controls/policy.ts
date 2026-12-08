@@ -4,6 +4,11 @@ export const PLAN_MODE_FEATURE_ID = "plan_mode";
 export const FAST_MODE_FEATURE_ID = "fast_mode";
 export const SPEED_FEATURE_ID = "service_tier";
 
+export function selectableComposerModes(provider: string | null, modes: readonly AgentMode[]) {
+  if (provider !== "claude") return modes;
+  return ["plan", "bypassPermissions"].flatMap((id) => modes.filter((mode) => mode.id === id));
+}
+
 export function isPlanningAgentMode(mode: Pick<AgentMode, "id" | "colorTier">): boolean {
   return mode.colorTier === "planning" || mode.id === "plan" || mode.id.endsWith("#plan");
 }

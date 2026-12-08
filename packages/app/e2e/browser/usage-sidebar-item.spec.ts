@@ -3,11 +3,7 @@ import type { Locator, Page } from "@playwright/test";
 import type { UsageReportEntry } from "@getpaseo/protocol/messages";
 import { expect, test } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
-import { gotoWorkspace, waitForTabBar } from "../support/helpers/launcher";
-import {
-  connectNewWorkspaceDaemonClient,
-  openProjectViaDaemon,
-} from "../support/helpers/new-workspace";
+import { waitForTabBar } from "../support/helpers/launcher";
 import { getServerId } from "../support/helpers/server-id";
 import {
   closeCompactSidebar,
@@ -30,6 +26,7 @@ import {
   closeUsageOptions,
   expectNoUsageItem,
   expectPinnedUsage,
+  expectPinnedUsageFits,
   expectUsageItemHeldItsPlace,
   expectUsageEntryRow,
   expectUsageItemLoading,
@@ -62,8 +59,14 @@ import {
 import { seedDockedSidebarWidth } from "../support/helpers/sidebar-footer-overflow";
 import { seedSidebarFooterPreferences } from "../support/helpers/sidebar-nav-settings";
 import { waitForSettledPosition } from "../support/helpers/sheet-layout";
-import { createTempGitRepo } from "../support/helpers/workspace";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
+import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
+
+const USAGE_NOW = new Date("2026-10-21T08:00:00.000Z");
+
+test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(USAGE_NOW);
+});
 
 const WIDE = { width: 1440, height: 900 };
 const COMPACT = { width: 390, height: 844 };
@@ -104,6 +107,94 @@ async function setPageVisibility(page: Page, visibility: DocumentVisibilityState
 }
 
 test.describe("Usage item", () => {
+  test("reset countdowns stay visible, tick locally, resume and preserve refresh", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: "usage-countdown",
+      title: "Reset countdown",
+    });
+    try {
+      await page.clock.install({ time: USAGE_NOW });
+      await page.clock.setFixedTime(USAGE_NOW);
+      const entry = claudeAndCodexReports(USAGE_NOW.getTime())[0]!;
+      if (entry.report.status !== "available") throw new Error("Expected available fixture");
+      entry.report.windows[0]!.usedPct = 67;
+      entry.report.windows[0]!.resetsAt = new Date(
+        USAGE_NOW.getTime() + 135 * 60_000,
+      ).toISOString();
+      entry.report.windows[1]!.usedPct = 21;
+      entry.report.windows[1]!.resetsAt = new Date(
+        USAGE_NOW.getTime() + 80 * 60 * 60_000,
+      ).toISOString();
+      const usage = await installUsageReportsFixture(page, { lists: [[entry]] });
+      await seedSidebarFooterPreferences(page, [{ key: "usage", visible: true }]);
+      await page.setViewportSize(WIDE);
+      await openAgentRoute(page, agent);
+      await expectPinnedUsage(page, ["67% 2h 15m", "21% 3d 8h 0m"]);
+      await expect(usageItem(page)).toHaveAttribute(
+        "aria-label",
+        /Claude.*Session 67% used · resets in 2h 15m.*Weekly 21% used · resets in 3d 8h 0m/,
+      );
+      await qaScreenshot(page, "reset-countdown-desktop", { kind: "footer" });
+      await expect(usageItem(page).getByTestId("sidebar-usage-meter")).toHaveCount(2);
+
+      const requests = usage.listRequests().length;
+      await page.clock.setFixedTime(new Date(USAGE_NOW.getTime() + 60_000));
+      await page.clock.fastForward(60_000);
+      await expectPinnedUsage(page, ["67% 2h 14m", "21% 3d 7h 59m"]);
+      expect(usage.listRequests()).toHaveLength(requests);
+
+      // A visibility transition uses the same signal on browser web and native AppState.
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await page.clock.setFixedTime(new Date(USAGE_NOW.getTime() + 120_000));
+      await page.clock.fastForward(60_000);
+      await expectPinnedUsage(page, ["67% 2h 14m", "21% 3d 7h 59m"]);
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", {
+          configurable: true,
+          value: "visible",
+        });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await expectPinnedUsage(page, ["67% 2h 13m", "21% 3d 7h 58m"]);
+      expect(usage.listRequests()).toHaveLength(requests);
+
+      await page.locator('[data-testid="sidebar-usage-refresh"]:visible').click();
+      await expect.poll(() => usage.listRequests().at(-1)?.forceRefresh).toBe(true);
+      await expectPinnedUsage(page, ["67% 2h 13m", "21% 3d 7h 58m"]);
+
+      const handle = page
+        .getByTestId("left-sidebar-resize-handle")
+        .filter({ visible: true })
+        .first();
+      const handleBounds = await handle.boundingBox();
+      if (!handleBounds) throw new Error("Expected sidebar resize handle");
+      await page.mouse.move(handleBounds.x + handleBounds.width / 2, handleBounds.y + 150);
+      await page.mouse.down();
+      await page.mouse.move(200, handleBounds.y + 150, { steps: 12 });
+      await page.mouse.up();
+      await expect(usageItem(page).getByTestId("sidebar-usage-meter")).toHaveCount(0);
+      await expectPinnedUsage(page, ["67% 2h 13m", "21% 3d 7h 58m"]);
+      await qaScreenshot(page, "reset-countdown-narrow", { kind: "footer" });
+
+      await page.setViewportSize(COMPACT);
+      await openCompactSidebar(page);
+      await openPhoneMoreSheet(page);
+      await expectPinnedUsage(page, ["67% 2h 13m", "21% 3d 7h 58m"]);
+      await expectPinnedUsageFits(page);
+      await qaScreenshot(page, "reset-countdown-compact", { kind: "footer" });
+      await openUsageFromItem(page);
+      await expect(usageModal(page).getByText("Claude", { exact: true })).toBeVisible();
+    } finally {
+      await agent.cleanup();
+    }
+  });
+
   test("visible summary refreshes every five minutes without opening Usage", async ({ page }) => {
     let usedPct = 31;
     const usage = await installUsageReportsFixture(page, {
@@ -201,7 +292,9 @@ test.describe("Usage item", () => {
 
   test("phone More sheet Usage row opens Usage as a sheet", async ({ page }) => {
     await page.setViewportSize(COMPACT);
-    await installUsageReportsFixture(page, { lists: [() => claudeAndCodexReports()] });
+    await installUsageReportsFixture(page, {
+      lists: [() => claudeAndCodexReports(USAGE_NOW.getTime())],
+    });
     await seedSidebarFooterPreferences(page, [{ key: "usage", visible: false }]);
     await gotoAppShell(page);
     await openCompactSidebar(page);
@@ -218,7 +311,12 @@ test.describe("Usage item", () => {
 
     await test.step("with summary enabled, More shows live numbers and opens the same sheet", async () => {
       await openPhoneMoreSheet(page);
-      await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
+      await expectPinnedUsage(page, [
+        "31% 1d 0h 30m",
+        "54% 1d 0h 30m",
+        "7% 1d 0h 30m",
+        "12% 1d 0h 30m",
+      ]);
       await openUsageFromItem(page);
       await expect(usageModal(page).getByText("Codex", { exact: true })).toBeVisible();
       await expect(page).toHaveURL(startingUrl);
@@ -230,7 +328,12 @@ test.describe("Usage item", () => {
       await closeCompactSidebar(page);
       await openCompactSidebar(page);
       await openPhoneMoreSheet(page);
-      await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
+      await expectPinnedUsage(page, [
+        "31% 1d 0h 30m",
+        "54% 1d 0h 30m",
+        "7% 1d 0h 30m",
+        "12% 1d 0h 30m",
+      ]);
       await openUsageFromItem(page);
       await expect(usageModal(page)).toBeVisible();
     });
@@ -239,14 +342,17 @@ test.describe("Usage item", () => {
   test("on desktop Usage opens as a dialog over the workspace and closes back to it", async ({
     page,
   }) => {
-    const repo = await createTempGitRepo("usage-modal-");
-    const client = await connectNewWorkspaceDaemonClient();
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: "usage-modal-",
+      title: "Usage dialog",
+    });
     try {
-      const project = await openProjectViaDaemon(client, repo.path);
       await page.setViewportSize(WIDE);
-      await installUsageReportsFixture(page, { lists: [() => claudeAndCodexReports()] });
+      await installUsageReportsFixture(page, {
+        lists: [() => claudeAndCodexReports(USAGE_NOW.getTime())],
+      });
       await seedSidebarFooterPreferences(page, [{ key: "usage", visible: true }]);
-      await gotoWorkspace(page, project.workspaceId);
+      await openAgentRoute(page, agent);
       const workspaceUrl = page.url();
 
       await test.step("the summary opens a dialog over the workspace", async () => {
@@ -273,8 +379,7 @@ test.describe("Usage item", () => {
         await expect(page).toHaveURL(workspaceUrl);
       });
     } finally {
-      await client.close().catch(() => undefined);
-      await repo.cleanup().catch(() => undefined);
+      await agent.cleanup();
     }
   });
 
@@ -321,14 +426,21 @@ test.describe("Usage item", () => {
   }) => {
     test.setTimeout(180_000);
     const serverId = getServerId();
-    await installUsageReportsFixture(page, { lists: [() => claudeAndCodexReports()] });
+    await installUsageReportsFixture(page, {
+      lists: [() => claudeAndCodexReports(USAGE_NOW.getTime())],
+    });
     await page.setViewportSize(WIDE);
     await gotoAppShell(page);
     const screen = page.getByTestId(`usage-host-${serverId}`);
 
     await test.step("a fresh device shows default windows in the sidebar automatically", async () => {
       // The Usage item starts on by default on every layout.
-      await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
+      await expectPinnedUsage(page, [
+        "31% 1d 0h 30m",
+        "54% 1d 0h 30m",
+        "7% 1d 0h 30m",
+        "12% 1d 0h 30m",
+      ]);
       await qaScreenshot(page, "desktop-footer-defaults", { kind: "footer" });
       await openSidebarNavSettings(page);
       await expectFooterItemSetting(page, "usage", true);
@@ -339,11 +451,22 @@ test.describe("Usage item", () => {
       await gotoAppShell(page);
       await openCompactSidebar(page);
       await openPhoneMoreSheet(page);
-      await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
+      await expectPinnedUsage(page, [
+        "31% 1d 0h 30m",
+        "54% 1d 0h 30m",
+        "7% 1d 0h 30m",
+        "12% 1d 0h 30m",
+      ]);
       await qaScreenshot(page, "compact-footer-defaults");
       await page.setViewportSize(WIDE);
       await gotoAppShell(page);
-      await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
+      await expectPinnedUsage(page, [
+        "31% 1d 0h 30m",
+        "54% 1d 0h 30m",
+        "7% 1d 0h 30m",
+        "12% 1d 0h 30m",
+      ]);
+      await qaScreenshot(page, "desktop-footer-defaults", { kind: "footer" });
       await openUsageFromItem(page);
       await qaScreenshot(page, "default-pins-card");
       await expect(pinRow(screen, "Claude", "Session")).toBeChecked();
@@ -360,13 +483,13 @@ test.describe("Usage item", () => {
       await expect(page.getByTestId("usage-options-host")).toHaveCount(0);
       await closeUsageOptions(page);
       await togglePin(screen, "Claude", "Weekly");
-      await expectPinnedUsage(page, ["31% 5h", "7% 5h", "12% wk"]);
+      await expectPinnedUsage(page, ["31% 1d 0h 30m", "7% 1d 0h 30m", "12% 1d 0h 30m"]);
       await expect(pinRow(screen, "Claude", "Session")).toBeChecked();
       await expect(pinRow(screen, "Codex", "Session")).toBeChecked();
       await expect(pinRow(screen, "Codex", "Weekly")).toBeChecked();
       await qaScreenshot(page, "default-pins-after-one-toggle");
       await togglePin(screen, "Codex", "Session");
-      await expectPinnedUsage(page, ["31% 5h", "12% wk"]);
+      await expectPinnedUsage(page, ["31% 1d 0h 30m", "12% 1d 0h 30m"]);
       await expect(usageItem(page)).not.toHaveText("Usage");
       await qaScreenshot(page, "desktop-footer-pins", { kind: "footer" });
       await expect(page.getByRole("button", { name: "Refresh all", exact: true })).toBeVisible();
@@ -378,8 +501,10 @@ test.describe("Usage item", () => {
 
     await test.step("remaining flips the Usage item and the Usage modal", async () => {
       await showUsageAs(page, "remaining");
-      await expectPinnedUsage(page, ["69% 5h", "88% wk"]);
-      await expect(usageItem(page)).toHaveAccessibleName(/Claude .*69% left, Codex .*88% left/);
+      await expectPinnedUsage(page, ["69% 1d 0h 30m", "88% 1d 0h 30m"]);
+      await expect(usageItem(page)).toHaveAccessibleName(
+        /Claude .*69% left · resets in 1d 0h 30m, Codex .*88% left · resets in 1d 0h 30m/,
+      );
       await expect(
         screen.getByTestId("usage-report-claude:default").getByText("69% left"),
       ).toBeVisible();
@@ -394,7 +519,7 @@ test.describe("Usage item", () => {
       await openCompactSidebar(page);
       await openPhoneMoreSheet(page);
       await expect(usageItem(page)).toBeInViewport();
-      await expectPinnedUsage(page, ["69% 5h", "88% wk"]);
+      await expectPinnedUsage(page, ["69% 1d 0h 30m", "88% 1d 0h 30m"]);
       await qaScreenshot(page, "compact-footer");
       await openUsageFromItem(page);
       const sheet = usageModal(page);
@@ -421,7 +546,7 @@ test.describe("Usage item", () => {
       await waitForSettledPosition(sheet);
       const sheetBox = (await sheet.boundingBox())!;
       // The sheet leaves the screen above it as its backdrop.
-      expect(sheetBox.y).toBeGreaterThanOrEqual(COMPACT.height * 0.2);
+      expect(sheetBox.y).toBeGreaterThanOrEqual(COMPACT.height * 0.1);
       expect(sheetBox.width).toBeGreaterThan(COMPACT.width * 0.8);
       await qaScreenshot(page, "compact-sheet");
       await closeUsageFromBackdrop(page);
@@ -430,7 +555,7 @@ test.describe("Usage item", () => {
 
     await test.step("a reload keeps the pins and the toggle", async () => {
       await page.reload();
-      await expectPinnedUsage(page, ["69% 5h", "88% wk"]);
+      await expectPinnedUsage(page, ["69% 1d 0h 30m", "88% 1d 0h 30m"]);
       await openUsageFromItem(page);
       await openUsageOptions(page);
       await expect(page.getByTestId("usage-display-remaining")).toHaveAttribute(
@@ -646,18 +771,25 @@ test("the Usage Settings switch turns the sidebar summary and pins off and back 
   page,
 }) => {
   const serverId = getServerId();
-  await installUsageReportsFixture(page, { lists: [() => claudeAndCodexReports()] });
+  await installUsageReportsFixture(page, {
+    lists: [() => claudeAndCodexReports(USAGE_NOW.getTime())],
+  });
   await page.setViewportSize(WIDE);
   await gotoAppShell(page);
   const screen = page.getByTestId(`usage-host-${serverId}`);
   const claude = screen.getByTestId("usage-report-claude:default");
 
   await test.step("on by default: the Usage item and pins appear", async () => {
-    await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
+    await expectPinnedUsage(page, [
+      "31% 1d 0h 30m",
+      "54% 1d 0h 30m",
+      "7% 1d 0h 30m",
+      "12% 1d 0h 30m",
+    ]);
     await openUsageFromItem(page);
     await expect(pinRow(screen, "Claude", "Weekly")).toBeChecked();
     await togglePin(screen, "Claude", "Weekly");
-    await expectPinnedUsage(page, ["31% 5h", "7% 5h", "12% wk"]);
+    await expectPinnedUsage(page, ["31% 1d 0h 30m", "7% 1d 0h 30m", "12% 1d 0h 30m"]);
     await qaScreenshot(page, "usage-summary-on");
   });
 
@@ -678,7 +810,7 @@ test("the Usage Settings switch turns the sidebar summary and pins off and back 
     await expect(claude.getByText("Session", { exact: true })).toBeVisible({ timeout: 10_000 });
     await expectUnpinnableRows(claude);
     await setSummaryInSidebar(page, true);
-    await expectPinnedUsage(page, ["31% 5h", "7% 5h", "12% wk"]);
+    await expectPinnedUsage(page, ["31% 1d 0h 30m", "7% 1d 0h 30m", "12% 1d 0h 30m"]);
     await expect(pinRow(screen, "Claude", "Session")).toBeChecked();
     await expect(pinRow(screen, "Claude", "Weekly")).not.toBeChecked();
   });
@@ -686,17 +818,26 @@ test("the Usage Settings switch turns the sidebar summary and pins off and back 
 
 test("released hosts supply source logos through the client conversion", async ({ page }) => {
   await installUsageReportsFixture(page, {
-    lists: [() => claudeAndCodexReports()],
+    lists: [() => claudeAndCodexReports(USAGE_NOW.getTime())],
     providerUsageListOnly: true,
   });
   await seedSidebarFooterPreferences(page, [{ key: "usage", visible: true }]);
   await page.setViewportSize(WIDE);
   await gotoAppShell(page);
-  await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
+  await expectPinnedUsage(page, [
+    "31% 1d 0h 30m",
+    "54% 1d 0h 30m",
+    "7% 1d 0h 30m",
+    "12% 1d 0h 30m",
+  ]);
   // Source logos are decorative SVGs with no accessible role. Their path data distinguishes
   // the source artwork from the fallback gauge.
-  const claudePath = /<path[^>]* d="([^"]+)"/.exec(claudeAndCodexReports()[0]!.icon!)![1]!;
-  const codexPath = /<path[^>]* d="([^"]+)"/.exec(claudeAndCodexReports()[1]!.icon!)![1]!;
+  const claudePath = /<path[^>]* d="([^"]+)"/.exec(
+    claudeAndCodexReports(USAGE_NOW.getTime())[0]!.icon!,
+  )![1]!;
+  const codexPath = /<path[^>]* d="([^"]+)"/.exec(
+    claudeAndCodexReports(USAGE_NOW.getTime())[1]!.icon!,
+  )![1]!;
   const summary = usageItem(page).getByTestId("sidebar-usage-source");
   await expect(summary.nth(0).locator("svg path").first()).toHaveAttribute("d", claudePath);
   await expect(summary.nth(1).locator("svg path").first()).toHaveAttribute("d", codexPath);

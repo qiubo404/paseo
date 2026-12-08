@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n } from "@/i18n/i18next";
 import {
+  formatResetCountdown,
   formatDisplayPct,
   formatAgo,
   formatAmount,
@@ -12,7 +13,65 @@ import {
   formatShortAmount,
 } from "./format";
 
+describe("formatResetCountdown", () => {
+  const now = Date.parse("2026-10-21T08:00:00.000Z");
+
+  it.each([
+    [3 * 24 * 60 + 8 * 60 + 15, "3d 8h 15m"],
+    [24 * 60, "1d 0h 0m"],
+    [2 * 60 + 15, "2h 15m"],
+    [60, "1h 0m"],
+    [15, "15m"],
+    [1, "1m"],
+    [0.5, "<1m"],
+    [0, "Pending reset"],
+    [-1, "Pending reset"],
+  ])("formats a reset %s minutes away as %s", (minutes, expected) => {
+    expect(formatResetCountdown(new Date(now + minutes * 60_000).toISOString(), now)).toBe(
+      expected,
+    );
+  });
+
+  it.each([null, undefined, "", "invalid"])("ignores missing or invalid reset time %s", (iso) => {
+    expect(formatResetCountdown(iso, now)).toBeNull();
+  });
+});
 const NOW = Date.parse("2026-07-19T00:00:00.000Z");
+
+describe("adaptive-precision reset labels", () => {
+  afterEach(async () => {
+    await i18n.changeLanguage("en");
+  });
+
+  it.each([
+    [135, "resets in 2h 15m"],
+    [2 * 1440 + 3 * 60 + 7, "resets in 2d 3h"],
+    [60, "resets in 1h 0m"],
+    [15, "resets in 15m"],
+    [0.5, "resets in <1m"],
+    [0, "resetting now"],
+  ])("shows a reset %s minutes away as %s", (minutes, expected) => {
+    const resetsAt = new Date(NOW + minutes * 60_000).toISOString();
+    expect(formatResetLabel(resetsAt, false, NOW)).toBe(expected);
+  });
+
+  it.each([
+    [6 * 1440 + 16 * 60 + 20, "6天16小时", "6d 16h 20m"],
+    [1440, "1天0小时", "1d 0h 0m"],
+    [16 * 60 + 53, "16小时53分钟", "16h 53m"],
+    [60, "1小时0分钟", "1h 0m"],
+    [53, "53分钟", "53m"],
+    [0.5, "<1分钟", "<1m"],
+  ])(
+    "shows %s remaining minutes as %s on cards while preserving sidebar abbreviations",
+    async (minutes, expected, sidebar) => {
+      await i18n.changeLanguage("zh-CN");
+      const resetsAt = new Date(NOW + minutes * 60_000).toISOString();
+      expect(formatResetCountdown(resetsAt, NOW)).toBe(sidebar);
+      expect(formatResetLabel(resetsAt, false, NOW)).toBe(`将在 ${expected}后重置`);
+    },
+  );
+});
 
 describe("formatAmount", () => {
   beforeEach(async () => {
@@ -68,10 +127,16 @@ describe("formatShortAmount", () => {
     const threeDaysAgo = new Date(NOW - 3 * 24 * 60 * 60 * 1000).toISOString();
 
     expect(formatPct(7, "en")).toBe("7%");
-    expect(formatResetLabel(twoHoursFromNow, false, NOW)).toBe("resets in 2h");
+    expect(formatResetLabel(twoHoursFromNow, false, NOW)).toBe("resets in 2h 0m");
+    expect(formatRunsOutLabel(twoHoursFromNow, NOW)).toBe(
+      i18n.t("providerUsage.timing.runsOutAt", { time: formatResetTime(twoHoursFromNow, NOW) }),
+    );
 
     await i18n.changeLanguage("ja");
-    expect(formatResetLabel(twoHoursFromNow, false, NOW)).toBe("2時間後にリセット");
+    expect(formatResetLabel(twoHoursFromNow, false, NOW)).toBe("2時間0分後にリセット");
+    expect(formatRunsOutLabel(twoHoursFromNow, NOW)).toBe(
+      i18n.t("providerUsage.timing.runsOutAt", { time: formatResetTime(twoHoursFromNow, NOW) }),
+    );
     expect(formatAgo(threeDaysAgo, NOW)).toBe("3日前");
   });
 
@@ -85,16 +150,25 @@ describe("formatShortAmount", () => {
     const daysFromNow = new Date(NOW + days * 24 * 60 * 60 * 1000).toISOString();
     const daysAgo = new Date(NOW - days * 24 * 60 * 60 * 1000).toISOString();
 
-    expect(formatResetLabel(daysFromNow, false, NOW)).toBe("se réinitialise dans 1\u202f234 j");
+    expect(formatResetLabel(daysFromNow, false, NOW)).toBe("se réinitialise dans 1\u202f234 j 0 h");
+    expect(formatRunsOutLabel(daysFromNow, NOW)).toBe(
+      i18n.t("providerUsage.timing.runsOutAt", { time: formatResetTime(daysFromNow, NOW) }),
+    );
     expect(formatAgo(daysAgo, NOW)).toBe("il y a 1\u202f234 j");
   });
 
   it("selects Arabic plural forms for relative durations", async () => {
     await i18n.changeLanguage("ar");
     const twoHoursFromNow = new Date(NOW + 2 * 60 * 60 * 1000).toISOString();
+    const threeHoursFromNow = new Date(NOW + 3 * 60 * 60 * 1000).toISOString();
     const twoDaysAgo = new Date(NOW - 2 * 24 * 60 * 60 * 1000).toISOString();
 
-    expect(formatResetLabel(twoHoursFromNow, false, NOW)).toBe("تتم إعادة التعيين خلال ساعتين");
+    expect(formatResetLabel(twoHoursFromNow, false, NOW)).toBe(
+      "تتم إعادة التعيين خلال ساعتين 0 دقيقة",
+    );
+    expect(formatRunsOutLabel(threeHoursFromNow, NOW)).toBe(
+      i18n.t("providerUsage.timing.runsOutAt", { time: formatResetTime(threeHoursFromNow, NOW) }),
+    );
     expect(formatAgo(twoDaysAgo, NOW)).toBe("قبل يومين");
   });
 
@@ -136,18 +210,19 @@ describe("reset countdown", () => {
     expect(countdown(2 * DAY + 22 * HOUR + 10 * MINUTE)).toBe("resets in 2d 22h");
   });
 
-  it("says two units, dropping a unit that is zero", () => {
+  it("preserves zero minor units and sub-minute precision", () => {
+    expect(countdown(DAY + 30 * MINUTE)).toBe("resets in 1d 0h");
     expect(countdown(4 * HOUR + 59 * MINUTE)).toBe("resets in 4h 59m");
-    expect(countdown(HOUR)).toBe("resets in 1h");
+    expect(countdown(HOUR)).toBe("resets in 1h 0m");
     expect(countdown(37 * MINUTE)).toBe("resets in 37m");
-    expect(countdown(59 * 1000)).toBe("resets in 0m");
+    expect(countdown(59 * 1000)).toBe("resets in <1m");
   });
 
-  it("shows a single day as 24 hours in the reset countdown", () => {
-    expect(countdown(DAY)).toBe("resets in 24h");
-    expect(countdown(DAY + 30 * MINUTE)).toBe("resets in 24h");
+  it("keeps day and hour precision in the reset countdown", () => {
+    expect(countdown(DAY)).toBe("resets in 1d 0h");
+    expect(countdown(DAY + 30 * MINUTE)).toBe("resets in 1d 0h");
     expect(countdown(DAY + HOUR)).toBe("resets in 1d 1h");
-    expect(countdown(2 * DAY)).toBe("resets in 2d");
+    expect(countdown(2 * DAY)).toBe("resets in 2d 0h");
   });
 });
 

@@ -58,6 +58,7 @@ export function UsageOptions({
   const setting = useUsageSetting(serverId);
   const hostLabel = useHosts().find((host) => host.serverId === serverId)?.label ?? serverId;
   const { t } = useTranslation();
+  const sidebarHostLabel = t("sidebar.usageHost");
   const displayAsOptions: SegmentedControlOption<UsageDisplayAs>[] = [
     { value: "used", label: t("providerUsage.displayUsed"), testID: "usage-display-used" },
     {
@@ -83,7 +84,7 @@ export function UsageOptions({
     if (hostChoice) {
       definitions.push({
         id: HOST_PAGE,
-        title: t("providerUsage.host"),
+        title: sidebarHostLabel,
         content: <UsageHostPage hostSelection={hostChoice} />,
       });
     }
@@ -95,7 +96,7 @@ export function UsageOptions({
       });
     }
     return definitions.length > 0 ? definitions : undefined;
-  }, [arrangedReports, display, hasSources, hostChoice, t]);
+  }, [arrangedReports, display, hasSources, hostChoice, sidebarHostLabel, t]);
   const hasSubTriggers = Boolean(hostChoice || hasSources);
   return (
     <DropdownMenu compactMode="sheet" open={open} onOpenChange={onOpenChange}>
@@ -120,7 +121,7 @@ export function UsageOptions({
             value={getHostPickerLabel(hostChoice.hosts, hostChoice.serverId)}
             testID="usage-options-host"
           >
-            {t("providerUsage.host")}
+            {sidebarHostLabel}
           </DropdownMenuSubTrigger>
         ) : null}
         {hasSources ? (

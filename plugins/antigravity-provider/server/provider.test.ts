@@ -88,7 +88,13 @@ it("decorates discovered and session modes with explicit permissionTier, icons, 
   const assertDecoratedModes = (modes: readonly unknown[]) => {
     expect(modes).toEqual([
       { id: "default", label: "Default", permissionTier: "safe", icon: "Shield" },
-      { id: "plan", label: "Plan", permissionTier: "safe", icon: "ShieldEllipsis" },
+      {
+        id: "plan",
+        label: "Plan",
+        description: "Approve tool requests without asking.",
+        permissionTier: "safe",
+        icon: "ShieldEllipsis",
+      },
       { id: "accept-edits", label: "Accept Edits", permissionTier: "moderate", icon: "ShieldPlus" },
       {
         id: "auto",

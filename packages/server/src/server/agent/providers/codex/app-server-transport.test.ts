@@ -14,14 +14,17 @@ describe("Codex app-server transport", () => {
     "keeps the provider exit diagnostic when initialization hits a closed stdin",
     async () => {
       const child = spawn(
-        process.execPath,
+        "/bin/sh",
         [
+          // Detach the pipe before Node starts. Closing fd 0 inside libuv can abort on macOS.
+          "-c",
+          'exec "$@" </dev/null',
+          "sh",
+          process.execPath,
           "-e",
-          [
-            'process.on("message", () => process.exit(86));',
-            'require("node:fs").closeSync(0);',
-            'process.stdout.write("ready");',
-          ].join("\n"),
+          ['process.on("message", () => process.exit(86));', 'process.stdout.write("ready");'].join(
+            "\n",
+          ),
         ],
         { stdio: ["pipe", "pipe", "pipe", "ipc"] },
       );

@@ -20,6 +20,7 @@ export type DesktopAppUpdateStatus =
 export const PENDING_RECHECK_MS = 10_000;
 
 export interface DesktopAppUpdaterSnapshot {
+  notificationOnly: boolean | null;
   status: DesktopAppUpdateStatus;
   availableUpdate: DesktopAppUpdateCheckResult | null;
   downloadProgress: DesktopAppUpdateDownloadProgress | null;
@@ -67,6 +68,7 @@ export interface DesktopAppUpdater {
 }
 
 interface InternalState {
+  notificationOnly: boolean | null;
   status: DesktopAppUpdateStatus;
   availableUpdate: DesktopAppUpdateCheckResult | null;
   downloadProgress: DesktopAppUpdateDownloadProgress | null;
@@ -78,6 +80,7 @@ interface InternalState {
 }
 
 const INITIAL_STATE: InternalState = {
+  notificationOnly: null,
   status: "idle",
   availableUpdate: null,
   downloadProgress: null,
@@ -90,6 +93,7 @@ const INITIAL_STATE: InternalState = {
 
 function buildSnapshot(state: InternalState): DesktopAppUpdaterSnapshot {
   return {
+    notificationOnly: state.notificationOnly,
     status: state.status,
     availableUpdate: state.availableUpdate,
     downloadProgress: state.downloadProgress,
@@ -202,7 +206,11 @@ function resolveCheckOutcome(result: DesktopAppUpdateCheckResult): {
   status: DesktopAppUpdateStatus;
   availableUpdate: DesktopAppUpdateCheckResult | null;
 } {
-  if (result.readyToInstall || (result.hasUpdate && !result.downloading)) {
+  if (
+    result.readyToInstall ||
+    (result.hasUpdate && result.notificationOnly) ||
+    (result.hasUpdate && !result.downloading)
+  ) {
     return { status: "available", availableUpdate: result };
   }
   if (result.hasUpdate) {
@@ -211,7 +219,16 @@ function resolveCheckOutcome(result: DesktopAppUpdateCheckResult): {
   return { status: "up-to-date", availableUpdate: null };
 }
 
-export function formatStatusText(input: {
+export function formatStatusText(input: Parameters<typeof formatStandardStatusText>[0]): string {
+  if (input.status === "available" && input.availableUpdate?.notificationOnly) {
+    return i18n.t("desktop.updates.status.officialReleaseAvailable", {
+      version: input.formatVersion(input.availableUpdate.latestVersion),
+    });
+  }
+  return formatStandardStatusText(input);
+}
+
+function formatStandardStatusText(input: {
   status: DesktopAppUpdateStatus;
   availableUpdate: DesktopAppUpdateCheckResult | null;
   downloadProgress?: DesktopAppUpdateDownloadProgress | null;
@@ -319,6 +336,7 @@ export function createDesktopAppUpdater(deps: DesktopAppUpdaterDeps): DesktopApp
       const nextLastCheckedAt = intent === "manual" ? deps.now() : state.lastCheckedAt;
       if (result.errorMessage) {
         if (silent && !result.hasUpdate) {
+          commit({ ...state, notificationOnly: result.notificationOnly === true });
           console.warn("[DesktopUpdater] Silent update check failed", result.errorMessage);
           return result;
         }
@@ -326,6 +344,7 @@ export function createDesktopAppUpdater(deps: DesktopAppUpdaterDeps): DesktopApp
         commit({
           ...state,
           status: "error",
+          notificationOnly: result.notificationOnly === true,
           availableUpdate: null,
           downloadProgress: null,
           errorMessage: result.errorMessage,
@@ -340,6 +359,7 @@ export function createDesktopAppUpdater(deps: DesktopAppUpdaterDeps): DesktopApp
       commit({
         ...state,
         status: outcome.status,
+        notificationOnly: result.notificationOnly === true,
         availableUpdate: outcome.availableUpdate,
         downloadProgress: outcome.status === "pending" ? state.downloadProgress : null,
         errorMessage: null,
@@ -376,6 +396,7 @@ export function createDesktopAppUpdater(deps: DesktopAppUpdaterDeps): DesktopApp
       return null;
     }
 
+    if (state.notificationOnly) return null;
     commit({
       ...state,
       status: "installing",

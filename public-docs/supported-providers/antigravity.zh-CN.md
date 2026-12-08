@@ -27,7 +27,7 @@ Paseo 连接到 `agy acp`，并显示 CLI 提供的权限模式。**Full access*
 | Full access  | 如果工具请求只提供一个 **Allow once** 操作，Paseo 会自动批准。Antigravity 仍会执行自己的工具策略。 |
 | Default      | 如果 Antigravity 的策略要求批准编辑或命令，Paseo 会显示审批请求。                                  |
 | Accept edits | Antigravity 会自动批准工作区内的编辑，仍会询问需要审批的命令。                                     |
-| Plan         | Antigravity 先规划，再执行。                                                                       |
+| Plan         | Antigravity 先规划，再执行。常规工具请求提供唯一的 **Allow once** 选项时，Paseo 会自动批准。       |
 
 切换到 **Full access** 或从该模式切换到其他模式前，请先完成或停止当前轮次。
 

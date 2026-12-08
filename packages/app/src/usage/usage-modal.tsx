@@ -1,13 +1,22 @@
-import { useMemo, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { View } from "react-native";
+import { Text, View } from "react-native";
+import { StyleSheet } from "react-native-unistyles";
 import { AdaptiveModalSheet, SheetHeaderSubtitle } from "@/components/adaptive-modal-sheet";
 import { builtinSidebarNavLabelKey } from "@/sidebar-nav";
-import { useHostUsageWithControls } from "./controls";
-import { getHostPickerLabel } from "@/components/hosts/host-picker";
-import { hasHostChoice, useUsageHostSelection } from "./hosts";
+import { HostStatusDot } from "@/components/host-status-dot";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { useHostRuntimeConnectionStatus } from "@/runtime/host-runtime";
 import type { UsageHost } from "./model";
+import { usageCopy } from "./copy";
+import { useUsageDisplay } from "./display";
+import { useUsageHostSelection } from "./hosts";
+import { UsageOptions } from "./options";
+import { useAllHostsUsage, useLiveUsageReports } from "./queries";
+import { UsageRefreshButton } from "./refresh-button";
 import { UsageBody, UsageMessage } from "./usage-section";
+import type { UsageView } from "./types";
 
 interface UsageModalProps {
   visible: boolean;
@@ -17,13 +26,41 @@ interface UsageModalProps {
 
 /**
  * Usage over the current screen: a dialog on wide layouts, a bottom sheet on compact ones. It
- * shows the usage host's reports with pins, and Refresh all and Settings in its title row. With more
- * than one host, the host shown is the title's subtitle, and Settings is where it is picked.
+ * shows every configured host independently, with Refresh all and Settings in its title row.
  */
 export function UsageModal(props: UsageModalProps) {
   const { t } = useTranslation();
+  const { groups, refreshHost, refreshAll, isRefreshing, canRefresh } = useAllHostsUsage();
   const { serverId, connectedHosts, select } = useUsageHostSelection();
-  if (!serverId) {
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const openSources = useCallback(
+    (id: string) => {
+      select(id);
+      setOptionsOpen(true);
+    },
+    [select],
+  );
+  const selected = groups.find((group) => group.host.serverId === serverId);
+  const selection = useMemo(
+    () => (serverId ? { serverId, hosts: connectedHosts, onSelect: select } : undefined),
+    [serverId, connectedHosts, select],
+  );
+  const controls = useMemo(
+    () => (
+      <View style={styles.controls}>
+        <UsageRefreshButton busy={isRefreshing} disabled={!canRefresh} onRefresh={refreshAll} />
+        <UsageOptions
+          open={optionsOpen}
+          onOpenChange={setOptionsOpen}
+          serverId={serverId}
+          hostSelection={selection}
+          reports={selected?.view.kind === "ready" ? selected.view.reports : []}
+        />
+      </View>
+    ),
+    [canRefresh, isRefreshing, refreshAll, serverId, selection, selected, optionsOpen],
+  );
+  if (groups.length === 0) {
     return (
       <UsageModalFrame {...props}>
         <UsageMessage text={t("providerUsage.noHosts")} />
@@ -31,45 +68,87 @@ export function UsageModal(props: UsageModalProps) {
     );
   }
   return (
-    <HostUsageModal {...props} serverId={serverId} hosts={connectedHosts} onSelectHost={select} />
-  );
-}
-
-function HostUsageModal({
-  serverId,
-  hosts,
-  onSelectHost,
-  ...props
-}: UsageModalProps & {
-  serverId: string;
-  hosts: UsageHost[];
-  onSelectHost: (serverId: string) => void;
-}) {
-  const hostSelection = useMemo(
-    () => ({ hosts, serverId, onSelect: onSelectHost }),
-    [hosts, onSelectHost, serverId],
-  );
-  const { view, display, refresh, controls, openOptions } = useHostUsageWithControls(hostSelection);
-  const hostLabel = hasHostChoice(hostSelection)
-    ? getHostPickerLabel(hostSelection.hosts, hostSelection.serverId)
-    : undefined;
-  return (
-    <UsageModalFrame {...props} actions={controls} subtitle={hostLabel}>
-      {/* Keyed by host so state the cards hold, such as a refresh in flight, never shows on another
-        host's cards. The frame is not keyed: remounting it would dismiss a compact sheet, and Usage
-        with it. */}
-      <View key={serverId} testID={`usage-host-${serverId}`}>
-        <UsageBody
-          serverId={serverId}
-          view={view}
-          display={display}
-          onRefresh={refresh}
-          onOpenSources={openOptions}
-        />
+    <UsageModalFrame
+      {...props}
+      actions={controls}
+      subtitle={connectedHosts.length > 1 ? selected?.host.label : undefined}
+    >
+      <View style={styles.groups}>
+        {groups.map(({ host, view, refreshError }) => (
+          <HostUsageGroup
+            key={host.serverId}
+            host={host}
+            view={view}
+            refreshError={refreshError}
+            onOpenSources={openSources}
+            onRefreshHost={refreshHost}
+          />
+        ))}
       </View>
     </UsageModalFrame>
   );
 }
+
+function HostUsageGroup({
+  host,
+  view,
+  refreshError,
+  onOpenSources,
+  onRefreshHost,
+}: {
+  host: UsageHost;
+  view: UsageView;
+  refreshError: string | null;
+  onOpenSources: (serverId: string) => void;
+  onRefreshHost: (serverId: string) => void;
+}) {
+  const { t } = useTranslation();
+  const chooseSources = useCallback(
+    () => onOpenSources(host.serverId),
+    [host.serverId, onOpenSources],
+  );
+  useLiveUsageReports(host.serverId, view.kind === "ready");
+  const status = useHostRuntimeConnectionStatus(host.serverId);
+  const refresh = useCallback(() => onRefreshHost(host.serverId), [host.serverId, onRefreshHost]);
+  const { display } = useUsageDisplay(view.kind === "ready" ? view.reports : []);
+  return (
+    <View style={styles.group} testID={`usage-host-${host.serverId}`}>
+      <View style={styles.hostHeader}>
+        <HostStatusDot serverId={host.serverId} />
+        <Text style={styles.hostLabel}>{host.label}</Text>
+        <Text style={styles.hostStatus}>{t(`common.connectionStatus.${status}`)}</Text>
+      </View>
+      {refreshError ? (
+        <Alert size="sm" variant="error" title={usageCopy.refreshFailed} description={refreshError}>
+          <Button variant="outline" size="sm" onPress={refresh}>
+            {usageCopy.retry}
+          </Button>
+        </Alert>
+      ) : null}
+      <UsageBody
+        serverId={host.serverId}
+        view={view}
+        display={display}
+        onRefresh={refresh}
+        onOpenSources={chooseSources}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create((theme) => ({
+  controls: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
+  groups: { gap: theme.spacing[6] },
+  group: { gap: theme.spacing[3] },
+  hostHeader: { flexDirection: "row", alignItems: "center", gap: theme.spacing[2] },
+  hostLabel: {
+    flex: 1,
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.base,
+    fontWeight: theme.fontWeight.medium,
+  },
+  hostStatus: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
+}));
 
 function UsageModalFrame({
   visible,

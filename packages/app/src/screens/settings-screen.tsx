@@ -678,6 +678,33 @@ function DesktopUpdateProgressBar({ percent }: { percent: number }) {
   );
 }
 
+function getUpdatePresentation({
+  availableUpdate,
+  status,
+  isInstalling,
+  downloadProgress,
+}: Pick<
+  ReturnType<typeof useDesktopAppUpdater>,
+  "availableUpdate" | "status" | "isInstalling" | "downloadProgress"
+>) {
+  const isUpdateReady = availableUpdate?.readyToInstall === true;
+  const isUpdateActionable = status === "available" && availableUpdate?.hasUpdate === true;
+  const readyUpdateVersion = isUpdateReady ? availableUpdate?.latestVersion : null;
+  const actionableVersion = isUpdateActionable ? availableUpdate?.latestVersion : null;
+  const downloadPercent =
+    (isInstalling || status === "pending") && downloadProgress
+      ? Math.max(0, Math.min(100, Math.round(downloadProgress.percent)))
+      : null;
+
+  return {
+    isUpdateReady,
+    isUpdateActionable,
+    readyUpdateVersion,
+    actionableVersion,
+    downloadPercent,
+  };
+}
+
 function DesktopAppUpdateRow() {
   const { t } = useTranslation();
   const { settings, updateSettings } = useSettings();
@@ -688,6 +715,7 @@ function DesktopAppUpdateRow() {
   } = useDesktopSettings();
   const updateMode = desktopSettings.updates.mode;
   const {
+    notificationOnly,
     isDesktopApp,
     status,
     statusText,
@@ -746,14 +774,13 @@ function DesktopAppUpdateRow() {
     [t],
   );
 
-  const isUpdateReady = availableUpdate?.readyToInstall === true;
-  const isUpdateActionable = status === "available" && availableUpdate?.hasUpdate === true;
-  const readyUpdateVersion = isUpdateReady ? availableUpdate?.latestVersion : null;
-  const actionableVersion = isUpdateActionable ? availableUpdate?.latestVersion : null;
-  const downloadPercent =
-    (isInstalling || status === "pending") && downloadProgress
-      ? Math.max(0, Math.min(100, Math.round(downloadProgress.percent)))
-      : null;
+  const {
+    isUpdateReady,
+    isUpdateActionable,
+    readyUpdateVersion,
+    actionableVersion,
+    downloadPercent,
+  } = getUpdatePresentation({ availableUpdate, status, isInstalling, downloadProgress });
 
   const handleInstallUpdate = useCallback(() => {
     if (!isDesktopApp) {
@@ -781,6 +808,9 @@ function DesktopAppUpdateRow() {
     () => (
       <>
         <Text style={styles.aboutUpdateHint}>{statusText}</Text>
+        {notificationOnly ? (
+          <Text style={styles.aboutUpdateHint}>{t("desktop.updates.notificationOnly")}</Text>
+        ) : null}
         {readyUpdateVersion ? (
           <Text style={styles.aboutUpdateHint}>
             {t("settings.about.updates.readyToInstall", {
@@ -791,7 +821,7 @@ function DesktopAppUpdateRow() {
         {downloadPercent !== null ? <DesktopUpdateProgressBar percent={downloadPercent} /> : null}
       </>
     ),
-    [downloadPercent, readyUpdateVersion, statusText, t],
+    [downloadPercent, notificationOnly, readyUpdateVersion, statusText, t],
   );
 
   if (!isDesktopApp) {
@@ -800,59 +830,65 @@ function DesktopAppUpdateRow() {
 
   return (
     <>
-      <SettingsRow
-        label={t("settings.about.releaseChannel.label")}
-        hint={t("settings.about.releaseChannel.description")}
-      >
-        <SegmentedControl
-          value={settings.releaseChannel}
-          onValueChange={handleReleaseChannelChange}
-          options={releaseChannelOptions}
-        />
-      </SettingsRow>
-      <View style={settingsStyles.rowBorder}>
+      {notificationOnly === false ? (
         <SettingsRow
-          label={t("settings.about.autoUpdate.label")}
-          hint={getUpdateModeDescription(t, updateMode)}
+          label={t("settings.about.releaseChannel.label")}
+          hint={t("settings.about.releaseChannel.description")}
         >
           <SegmentedControl
-            value={updateMode}
-            onValueChange={handleUpdateModeChange}
-            options={updateModeOptions}
-            testID="settings-about-update-mode"
+            value={settings.releaseChannel}
+            onValueChange={handleReleaseChannelChange}
+            options={releaseChannelOptions}
           />
         </SettingsRow>
-      </View>
-      <View style={settingsStyles.rowBorder}>
+      ) : null}
+      {notificationOnly === false ? (
+        <View style={settingsStyles.rowBorder}>
+          <SettingsRow
+            label={t("settings.about.autoUpdate.label")}
+            hint={getUpdateModeDescription(t, updateMode)}
+          >
+            <SegmentedControl
+              value={updateMode}
+              onValueChange={handleUpdateModeChange}
+              options={updateModeOptions}
+              testID="settings-about-update-mode"
+            />
+          </SettingsRow>
+        </View>
+      ) : null}
+      <View style={notificationOnly === false ? settingsStyles.rowBorder : undefined}>
         <SettingsRow
           label={t("settings.about.updates.label")}
           hint={updatesHint}
           error={errorMessage}
         >
-          <View style={styles.aboutUpdateActions}>
-            <Button
-              variant="outline"
-              onPress={handleCheckForUpdates}
-              disabled={isChecking || isInstalling}
-            >
-              {isChecking
-                ? t("settings.about.updates.checking")
-                : t("settings.about.updates.check")}
-            </Button>
-            <Button
-              variant="default"
-              onPress={handleInstallUpdate}
-              disabled={isChecking || isInstalling || !isUpdateActionable}
-            >
-              {getUpdateButtonLabel(t, {
-                isInstalling,
-                isDownloading: isInstalling && downloadProgress != null,
-                isActionable: isUpdateActionable,
-                readyToInstall: isUpdateReady,
-                latestVersion: actionableVersion,
-              })}
-            </Button>
-          </View>
+          {notificationOnly === false ? (
+            <View style={styles.aboutUpdateActions}>
+              <Button
+                variant="outline"
+                onPress={handleCheckForUpdates}
+                disabled={isChecking || isInstalling}
+              >
+                {isChecking
+                  ? t("settings.about.updates.checking")
+                  : t("settings.about.updates.check")}
+              </Button>
+              <Button
+                variant="default"
+                onPress={handleInstallUpdate}
+                disabled={isChecking || isInstalling || !isUpdateActionable}
+              >
+                {getUpdateButtonLabel(t, {
+                  isInstalling,
+                  isDownloading: isInstalling && downloadProgress != null,
+                  isActionable: isUpdateActionable,
+                  readyToInstall: isUpdateReady,
+                  latestVersion: actionableVersion,
+                })}
+              </Button>
+            </View>
+          ) : null}
         </SettingsRow>
       </View>
     </>

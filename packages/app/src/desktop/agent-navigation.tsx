@@ -1,4 +1,6 @@
 import { useEffect } from "react";
+import { router } from "expo-router";
+import type { DraftDeepLinkTarget } from "@getpaseo/protocol/agent-deep-link";
 import {
   isPaseoInternalLinkTarget,
   type PaseoInternalLinkTarget,
@@ -6,11 +8,33 @@ import {
 import { listenToDesktopEvent } from "@/desktop/electron/events";
 import { getDesktopHost } from "@/desktop/host";
 import { useStableEvent } from "@/hooks/use-stable-event";
+import { insertNewWorkspacePrompt } from "@/new-workspace-launch/prompt-target";
 import { openInternalLink } from "@/navigation/open-internal-link";
 
 type DesktopNavigationEventPayload =
   | PaseoInternalLinkTarget
-  | { serverId?: unknown; agentId?: unknown };
+  | DraftDeepLinkTarget
+  | {
+      serverId?: unknown;
+      agentId?: unknown;
+      path?: unknown;
+      prompt?: unknown;
+      draftId?: unknown;
+    };
+
+function isDraftNavigationPayload(
+  payload: DesktopNavigationEventPayload | null | undefined,
+): payload is DraftDeepLinkTarget {
+  if (!payload || typeof payload !== "object") {
+    return false;
+  }
+  const record = payload as { path?: unknown; prompt?: unknown; draftId?: unknown };
+  return (
+    typeof record.path === "string" &&
+    typeof record.prompt === "string" &&
+    typeof record.draftId === "string"
+  );
+}
 
 function normalizeDesktopNavigationPayload(
   payload: DesktopNavigationEventPayload | null | undefined,
@@ -32,6 +56,19 @@ function normalizeDesktopNavigationPayload(
 
 export function AgentNavigationListener() {
   const openNavigation = useStableEvent((payload: DesktopNavigationEventPayload | null) => {
+    if (isDraftNavigationPayload(payload)) {
+      if (insertNewWorkspacePrompt(payload.prompt)) return;
+      router.navigate({
+        pathname: "/new",
+        params: {
+          dir: payload.path,
+          prompt: payload.prompt,
+          draftId: payload.draftId,
+          local: "1",
+        },
+      });
+      return;
+    }
     const target = normalizeDesktopNavigationPayload(payload);
     if (!target) {
       return;

@@ -13,6 +13,7 @@ export interface DesktopAppUpdateDownloadProgress {
 }
 
 export interface DesktopAppUpdateCheckResult {
+  notificationOnly?: boolean;
   hasUpdate: boolean;
   readyToInstall: boolean;
   downloading: boolean;
@@ -129,10 +130,13 @@ export async function checkDesktopAppUpdate({
   const hasUpdate = result.hasUpdate === true;
   const readyToInstall = result.readyToInstall === true;
   return {
+    ...(result.notificationOnly === true ? { notificationOnly: true } : {}),
     hasUpdate,
     readyToInstall,
     downloading:
-      typeof result.downloading === "boolean" ? result.downloading : hasUpdate && !readyToInstall,
+      typeof result.downloading === "boolean"
+        ? result.downloading
+        : hasUpdate && !readyToInstall && !result.notificationOnly,
     currentVersion: toStringOrNull(result.currentVersion),
     latestVersion: toStringOrNull(result.latestVersion),
     body: toStringOrNull(result.body),

@@ -9,6 +9,7 @@ describe("composer editing session", () => {
     let selection = { start: 0, end: 0 };
     const detach = session.attachEditor({
       getText: () => text,
+      getSelection: () => selection,
       replaceText: (next, nextSelection) => {
         text = next;
         selection = nextSelection;
@@ -23,9 +24,15 @@ describe("composer editing session", () => {
     expect(text).toBe("draft typed since publication /review /test ");
     expect(focuses).toBe(2);
     expect(selection).toEqual({ start: text.length, end: text.length });
+    selection = { start: 5, end: 5 };
+    expect(session.insertText("/wx-dev yjcx\u00a0")).toBe(true);
+    expect(text).toBe("draft/wx-dev yjcx\u00a0 typed since publication /review /test ");
+    expect(selection).toEqual({ start: 18, end: 18 });
+    const beforeDetach = text;
     detach();
+    expect(session.insertText("ignored")).toBe(false);
     session.insertCommand("/ignored");
-    expect(text).toBe("draft typed since publication /review /test ");
+    expect(text).toBe(beforeDetach);
   });
   it("publishes fullscreen changes once per transition", () => {
     const session = new ComposerEditingSession();

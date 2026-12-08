@@ -185,7 +185,7 @@ export function DesktopModelPicker({
   );
 }
 
-/** Mounted only while the popover is open, so every open starts from the current selection. */
+/** Mounted only while the popover is open, so every open resets the browse pane. */
 function ModelPickerBody({
   input,
   pickerHeight,

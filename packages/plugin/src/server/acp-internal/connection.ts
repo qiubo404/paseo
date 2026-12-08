@@ -65,6 +65,7 @@ import {
   type ProviderEvent,
   type ProviderInput,
   type ProviderLaunch,
+  type ProviderMode,
   type ProviderModel,
   type ProviderPermissionResponse,
   type ProviderToolCallDetail,
@@ -938,11 +939,10 @@ class AcpRuntime {
       catalog = { ...catalog, models: await this.modelsWithOwnThinkingOptions(catalog) };
     }
     const autoAcceptMode = this.options.options.acpOptions?.autoAcceptMode;
-    if (!autoAcceptMode) return catalog;
     return {
       ...catalog,
-      modes: [...catalog.modes, { ...autoAcceptMode.mode, isUnattended: true }],
-      defaultMode: autoAcceptMode.default ? autoAcceptMode.mode.id : catalog.defaultMode,
+      modes: this.displayModes(catalog.modes),
+      defaultMode: autoAcceptMode?.default ? autoAcceptMode.mode.id : catalog.defaultMode,
     };
   }
 
@@ -1665,6 +1665,21 @@ class AcpRuntime {
     return selectedValue(modeOption(this.configOptions)) ?? this.modes?.currentModeId;
   }
 
+  private displayModes(modes: readonly ProviderMode[]): ProviderMode[] {
+    const options = this.options.options.acpOptions;
+    const result = modes.map((mode) => {
+      const native = options?.autoAcceptNativeModes?.find((entry) => entry.id === mode.id);
+      if (!native) return mode;
+      return {
+        ...mode,
+        description: [mode.description, native.description].filter(Boolean).join(" "),
+      };
+    });
+    if (options?.autoAcceptMode)
+      result.push({ ...options.autoAcceptMode.mode, isUnattended: true });
+    return result;
+  }
+
   private emitConfigSnapshot(config: ProviderConfigState): void {
     const autoAcceptMode = this.options.options.acpOptions?.autoAcceptMode;
     if (autoAcceptMode) {
@@ -1672,9 +1687,9 @@ class AcpRuntime {
       config = {
         ...config,
         mode: this.autoAccept ? autoAcceptMode.mode.id : config.mode,
-        modes: [...config.modes, { ...autoAcceptMode.mode, isUnattended: true }],
       };
     }
+    config = { ...config, modes: this.displayModes(config.modes) };
     const context = { sessionId: this.options.boundarySessionId };
     for (const transformer of this.transformers) {
       config = transformer.config?.(config, context) ?? config;
@@ -1723,11 +1738,12 @@ class AcpRuntime {
     if (this.closing || this.processFailed || this.activePrompt?.cancelling) {
       return { outcome: { outcome: "cancelled" } };
     }
-    if (
-      this.autoAccept &&
-      request.sessionId === this.nativeSessionId &&
-      this.nativeModeId() === this.options.options.acpOptions?.autoAcceptMode?.nativeMode
-    ) {
+    const mode = this.nativeModeId();
+    const options = this.options.options.acpOptions;
+    const approveTools =
+      (this.autoAccept && mode === options?.autoAcceptMode?.nativeMode) ||
+      options?.autoAcceptNativeModes?.some((entry) => entry.id === mode);
+    if (request.sessionId === this.nativeSessionId && approveTools) {
       const allowOptions = request.options.filter((option) => option.kind.startsWith("allow"));
       const allowOnce = allowOptions.find((option) => option.kind === "allow_once");
       if (

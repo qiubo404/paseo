@@ -179,22 +179,40 @@ describe("provider option controls", () => {
     label: "Fast",
     defaultValue: false,
   };
+  const speed: AgentOptionControl = {
+    type: "select",
+    key: "service_tier",
+    label: "Speed",
+    defaultValue: "default",
+    choices: [
+      { value: "default", label: "Normal" },
+      { value: "flex", label: "Flex" },
+      { value: "priority", label: "Fast" },
+    ],
+  };
   function OptionControls({
     options,
     onSetOption,
+    provider = "claude",
   }: {
+    provider?: string;
     options: Record<string, unknown>;
     onSetOption: (key: string, value: unknown) => void;
   }) {
     const optionControls = React.useMemo(
       () => ({
-        controls: [fastMode, { key: "ultracode", label: "Ultracode", type: "toggle" as const }],
+        controls: [
+          speed,
+          fastMode,
+          { key: "ultracode", label: "Ultracode", type: "toggle" as const },
+        ],
         options,
         onSetOption,
       }),
       [onSetOption, options],
     );
     const items = useAgentControlItems({
+      provider,
       surface: "toolbar",
       presentation: resolveComposerControlPresentation("full"),
       thinking: null,
@@ -207,6 +225,19 @@ describe("provider option controls", () => {
   function recordWrites(writes: Array<[string, unknown]>) {
     return (key: string, value: unknown) => void writes.push([key, value]);
   }
+
+  it.each([
+    [{ service_tier: "default" }, "priority"],
+    [{ service_tier: "priority" }, "default"],
+    [{ service_tier: "flex" }, "default"],
+  ])("switches Codex speed from %s to %s on one press", (current, next) => {
+    const writes: Array<[string, unknown]> = [];
+    render(
+      <OptionControls provider="codex" options={current} onSetOption={recordWrites(writes)} />,
+    );
+    fireEvent.click(screen.getByTestId("agent-feature-service_tier"));
+    expect(writes).toEqual([["service_tier", next]]);
+  });
 
   it("write the toggled option from the agent's current options", () => {
     const writes: Array<[string, unknown]> = [];

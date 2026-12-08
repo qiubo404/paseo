@@ -1,4 +1,4 @@
-import { expect, test as base } from "../support/fixtures";
+import { expect, test as base, type Page } from "../support/fixtures";
 import { awaitAssistantMessage } from "../support/helpers/agent-stream";
 import {
   expectChatHistoryAttachment,
@@ -11,6 +11,7 @@ import {
 } from "../support/helpers/assistant-fork";
 import { expectComposerVisible, submitMessage } from "../support/helpers/composer";
 import { getE2EDaemonPort } from "../support/helpers/daemon-port";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import {
   openAgentRoute,
   seedMockAgentWorkspace,
@@ -39,6 +40,28 @@ const test = base.extend<{
     await Promise.allSettled(sessions.map((session) => session.cleanup()));
   },
 });
+
+async function expectForkBeside(page: Page, agentId: string) {
+  const source = page.getByTestId("workspace-pane-main");
+  const destination = page
+    .locator('[data-testid^="workspace-pane-"]')
+    .filter({ has: page.getByTestId(/^workspace-tab-draft_/) });
+  await expect(destination).toBeVisible();
+  const paneTestId = await destination.getAttribute("data-testid");
+  expect(paneTestId).not.toBe("workspace-pane-main");
+  if (!paneTestId) throw new Error("Expected the fork destination pane to have a test id");
+  const side = page.getByTestId(paneTestId);
+  await expect(source.getByTestId(`workspace-tab-agent_${agentId}`)).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(side.getByTestId(/^workspace-tab-draft_/).last()).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(side.getByRole("button", { name: "Open chat history attachment" })).toBeVisible();
+  return { source, side };
+}
 
 test.describe("Assistant fork menu", () => {
   test.describe.configure({ timeout: 180_000 });
@@ -91,11 +114,13 @@ test.describe("Assistant fork menu", () => {
     expect(await forkAttachment.waitForText()).toContain(visibleBeforeFork);
     await expect(page.getByRole("button", { name: "Menu backdrop", exact: true })).toHaveCount(0);
 
-    await page.getByRole("button", { name: sourceAgentTitle }).click();
-    await expectLiveAssistantText(page, visibleAfterFork);
+    const { source } = await expectForkBeside(page, session.agentId);
+    await expect(source.getByTestId("assistant-message").last()).toContainText(visibleAfterFork, {
+      timeout: 60_000,
+    });
   });
 
-  test("focuses a forked assistant turn in a new workspace draft tab", async ({
+  test("opens fork drafts beside the source and reuses the right pane", async ({
     page,
     seedForkWorkspace,
   }) => {
@@ -120,15 +145,16 @@ test.describe("Assistant fork menu", () => {
 
     await forkMostRecentAssistantTurnToNewTab(page);
 
-    const selectedTab = page
-      .getByTestId("workspace-tabs-row")
-      .getByRole("button")
-      .and(page.locator('[aria-selected="true"]'));
-    await expect(selectedTab).toHaveAttribute("data-testid", /^workspace-tab-draft_/, {
-      timeout: 30_000,
-    });
-    await expect(agentTab).toHaveAttribute("aria-selected", "false");
-    await expectChatHistoryAttachment(page);
+    const { source, side } = await expectForkBeside(page, session.agentId);
+    await expect(side.getByRole("textbox", { name: "Message agent..." })).toBeFocused();
+    await expect(source.getByTestId(/^workspace-tab-draft_/)).toHaveCount(0);
+    const paneCount = await page.locator('[data-testid^="workspace-pane-"]').count();
+
+    await forkMostRecentAssistantTurnToNewTab(page);
+
+    await expect(side.getByTestId(/^workspace-tab-draft_/)).toHaveCount(2);
+    await expectForkBeside(page, session.agentId);
+    await expect(page.locator('[data-testid^="workspace-pane-"]')).toHaveCount(paneCount);
   });
 
   test("keeps the fork attachment after submitting an existing-workspace draft tab", async ({
@@ -150,11 +176,83 @@ test.describe("Assistant fork menu", () => {
     await forkMostRecentAssistantTurnToNewTab(page);
     await expectChatHistoryAttachment(page);
 
-    await submitMessage(page, "");
+    const { side } = await expectForkBeside(page, session.agentId);
+    await side.getByRole("textbox", { name: "Message agent..." }).press("Enter");
 
-    const userMessage = page.getByTestId("user-message").filter({ hasText: "Chat history" }).last();
+    const userMessage = side.getByTestId("user-message").filter({ hasText: "Chat history" }).last();
     await expect(userMessage).toBeVisible({ timeout: 30_000 });
     await expect(userMessage).not.toContainText("Source agent:");
+  });
+
+  test("keeps the source without an empty split when the fork connection fails", async ({
+    page,
+    seedForkWorkspace,
+  }) => {
+    const gate = await installDaemonWebSocketGate(page);
+    const session = await seedForkWorkspace({
+      repoPrefix: "assistant-fork-disconnect-",
+      title: "Assistant fork disconnect",
+      initialPrompt: "emit 1 coalesced agent stream updates for fork disconnect.",
+    });
+    try {
+      await openAgentRoute(page, session);
+      await awaitAssistantMessage(page);
+      await session.client.waitForFinish(session.agentId, 45_000);
+      const panes = page.locator('[data-testid^="workspace-pane-"]');
+      const paneCount = await panes.count();
+      gate.holdNextClientRequest("agent.fork_context.request");
+
+      await forkMostRecentAssistantTurnToNewTab(page);
+      await gate.waitForHeldClientRequest();
+      await gate.drop();
+
+      await expect(page.getByTestId("app-toast-message")).toContainText(
+        /connection|socket|dropped/i,
+      );
+      await expect(panes).toHaveCount(paneCount);
+      await expect(page.getByTestId(/^workspace-tab-draft_/)).toHaveCount(0);
+      await expect(page.getByTestId(`workspace-tab-agent_${session.agentId}`)).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    } finally {
+      gate.restore();
+    }
+  });
+
+  test("opens a compact fork in the current pane without creating a side pane", async ({
+    page,
+    seedForkWorkspace,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const session = await seedForkWorkspace({
+      repoPrefix: "assistant-fork-compact-",
+      title: "Assistant fork compact",
+      initialPrompt: "emit 1 coalesced agent stream updates for compact fork.",
+    });
+    await openAgentRoute(page, session);
+    await awaitAssistantMessage(page);
+    await session.client.waitForFinish(session.agentId, 45_000);
+
+    await forkMostRecentAssistantTurnToNewTab(page);
+    await expectChatHistoryAttachment(page);
+    await expectComposerVisible(page);
+
+    await page.setViewportSize({ width: 1400, height: 900 });
+    const main = page.getByTestId("workspace-pane-main");
+    await expect(main.getByTestId(/^workspace-tab-draft_/)).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(main.getByTestId(`workspace-tab-agent_${session.agentId}`)).toHaveAttribute(
+      "aria-selected",
+      "false",
+    );
+    await expect(
+      page.locator('[data-testid^="workspace-pane-"]').filter({
+        has: page.getByRole("textbox", { name: "Message agent..." }),
+      }),
+    ).toHaveCount(1);
   });
 
   test("forks an assistant turn into New Workspace and keeps the attachment across host changes", async ({

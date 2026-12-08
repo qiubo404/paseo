@@ -194,10 +194,10 @@ export function resolveProjectSelection(
   }
 
   if (selection.source !== "manual") {
-    return resolveSelectedProjectFromInitialInputs(selection.project, context);
+    return resolveSelectedProjectFromInitialInputs(selection.project, context) ?? selection.project;
   }
 
-  return null;
+  return selection.project;
 }
 
 export function reconcileProjectSelection(

@@ -177,7 +177,17 @@ export function resolveExactHostProjectCandidate(input: {
     return exactView;
   }
 
-  return null;
+  // Git init or an origin change can replace the grouping key; host-local membership stays stable.
+  const knownPlacements = new Map(
+    input.candidate.hosts.map((host) => [host.serverId, host.projectId]),
+  );
+  return (
+    input.projects.find(
+      (project) =>
+        getHostProjectId(project, input.serverId) !== null &&
+        project.hosts.some((host) => knownPlacements.get(host.serverId) === host.projectId),
+    ) ?? null
+  );
 }
 
 export function resolveEquivalentHostProjectCandidate(input: {

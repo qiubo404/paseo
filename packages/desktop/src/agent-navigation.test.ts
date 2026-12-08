@@ -1,7 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { InternalNavigationInbox, parseInternalLinkFromArgv } from "./agent-navigation.js";
+import {
+  InternalNavigationInbox,
+  parseDesktopDeepLink,
+  parseInternalLinkFromArgv,
+} from "./agent-navigation.js";
 
 describe("desktop internal navigation", () => {
+  it("keeps repeated draft links independent and queues them until the renderer is ready", () => {
+    const query = new URLSearchParams({ path: "/apphub", prompt: "hm-dev fxsj " });
+    const first = parseDesktopDeepLink(`paseo-review://new?${query}`);
+    const second = parseInternalLinkFromArgv(["Paseo Review", `paseo-review://new?${query}`]);
+    expect(first).toMatchObject({ path: "/apphub", prompt: "hm-dev fxsj " });
+    expect(second).toMatchObject({ path: "/apphub", prompt: "hm-dev fxsj " });
+    expect(first).not.toEqual(second);
+    const inbox = new InternalNavigationInbox();
+    if (!first) throw new Error("Expected draft target");
+    expect(inbox.deliverOrQueue(7, first)).toBeNull();
+    expect(inbox.windowReady(7)).toEqual(first);
+  });
+
   it("finds navigable paseo:// links among Electron launch arguments", () => {
     expect(
       parseInternalLinkFromArgv([

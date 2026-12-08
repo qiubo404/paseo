@@ -92,6 +92,8 @@ export interface AcpOptions {
     /** Predicate deciding whether an open tool call keeps the turn open. Defaults to all running tools. */
     keepsTurnOpen?: (toolCall: AcpToolCallSnapshot) => boolean;
   };
+  /** Native modes that auto-approve ordinary tool requests, with a note for the mode picker. */
+  autoAcceptNativeModes?: readonly { id: string; description: string }[];
   /** An unattended mode that approves ACP allow-once requests in the specified native mode. */
   autoAcceptMode?: {
     mode: Omit<ProviderMode, "isUnattended">;

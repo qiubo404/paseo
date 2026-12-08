@@ -25,13 +25,19 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { density } from "@/styles/density";
 import type { Theme } from "@/styles/theme";
-import { useRetainedPanelActive } from "@/components/retained-panel";
+import RotateCw from "lucide-react-native/icons/rotate-cw";
+import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { extraMutedIconColorMapping } from "@/components/ui/icon-button-chrome";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { useAppVisible } from "@/hooks/use-app-visible";
 import { useAppSettings } from "@/hooks/use-settings";
 import { builtinSidebarNavIcon, builtinSidebarNavLabelKey } from "@/sidebar-nav";
 import { useUsageDisplay } from "./display";
 import { useSidebarUsageHost } from "./hosts";
-import { useUsageHostReports } from "./queries";
+import { useSidebarUsageQuery } from "./queries";
+import { resolveUsageReport } from "./model";
 import { UsageSourceIcon } from "./source-icon";
 import { UsageMeter } from "./meter";
 import {
@@ -60,25 +66,30 @@ const errorIconColor = (theme: Theme) => ({ color: theme.colors.statusDanger });
 const usageMenuLeading = (
   <DensityIcon icon={builtinSidebarNavIcon("usage")} size="sm" color="foregroundMuted" />
 );
+const ThemedRotateCw = withUnistyles(RotateCw);
+const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
+const SidebarUsageContext = createContext<
+  (ReturnType<typeof useSidebarUsageQuery> & { hostPending: boolean; now: number }) | null
+>(null);
+
+function useSidebarUsage() {
+  const usage = useContext(SidebarUsageContext);
+  if (!usage) throw new Error("Sidebar Usage must be inside UsageSidebarRoot.");
+  return usage;
+}
 
 /** What the sidebar Usage item shows, from its host's reports and the user's pins. */
 function useUsageSidebarItemState(): UsageSidebarItemState {
   const { t } = useTranslation();
-  const active = useRetainedPanelActive();
-  const isAppVisible = useAppVisible();
-  const host = useSidebarUsageHost();
-  const { reports, settled } = useUsageHostReports({
-    serverId: host.serverId,
-    shouldPoll: active && isAppVisible,
-  });
+  const { reports, hostPending, settled, now } = useSidebarUsage();
   const { preferences } = useUsageDisplay(reports);
   const sources = useMemo(
-    () => resolvePinnedUsage(reports, preferences, t),
-    [preferences, reports, t],
+    () => resolvePinnedUsage(reports, preferences, now, t),
+    [preferences, reports, now, t],
   );
   return useMemo(
-    () => resolveUsageSidebarItem({ hostPending: host.pending, reportsSettled: settled, sources }),
-    [host.pending, settled, sources],
+    () => resolveUsageSidebarItem({ hostPending, reportsSettled: settled, sources }),
+    [hostPending, settled, sources],
   );
 }
 
@@ -98,16 +109,79 @@ function useTypographyKey(): string {
 export function UsageSidebarItem() {
   const { t } = useTranslation();
   const state = useUsageSidebarItemState();
+  const sources = state.kind === "summary" ? state.sources : NO_SOURCES;
+  const compact = useIsCompactFormFactor();
+  const usage = useSidebarUsage();
+  const baseLabel = t(builtinSidebarNavLabelKey("usage"));
+  const summaryLabel = `${baseLabel}${usage.label ? ` · ${usage.label}` : ""}`;
   const openUsage = useOpenSidebarUsage();
   const typographyKey = useTypographyKey();
+  const messages = usage.reports.flatMap((entry) => resolveUsageReport(entry, t).messages);
+  const error = usage.error ?? (messages.length ? messages.join("\n") : null);
+  const refreshLabel = t("sidebar.refreshUsage");
+  const accountLabels = usage.reports
+    .map((entry) => entry.account.label)
+    .filter(Boolean)
+    .join(", ");
+  const detail = [summaryLabel, accountLabels, error].filter(Boolean).join("\n");
+  const refreshTooltip = useMemo(
+    () => <Text style={styles.detail}>{`${refreshLabel}\n${detail}`}</Text>,
+    [refreshLabel, detail],
+  );
+  const showRefresh = sources.length > 0 || usage.hasTarget;
   return (
-    <UsageItemButton
-      label={t(builtinSidebarNavLabelKey("usage"))}
-      state={state}
-      errorLabel={t("providerUsage.refreshFailed")}
-      onPress={openUsage}
-      typographyKey={typographyKey}
-    />
+    <View>
+      <View style={[styles.row, !showRefresh && styles.rowFull]}>
+        <Tooltip delayDuration={300} enabledOnDesktop enabledOnMobile={false}>
+          <View style={styles.itemSlot}>
+            <UsageItemButton
+              label={baseLabel}
+              summaryLabel={summaryLabel}
+              state={state}
+              errorLabel={t("providerUsage.refreshFailed")}
+              onPress={openUsage}
+              typographyKey={typographyKey}
+              tooltipTrigger
+            />
+          </View>
+          <TooltipContent side="top" offset={8}>
+            <Text style={styles.detail}>
+              {[
+                detail,
+                ...sources.flatMap((source) => source.values.map((value) => value.label)),
+              ].join("\n")}
+            </Text>
+          </TooltipContent>
+        </Tooltip>
+        {showRefresh ? (
+          <ToolbarButton
+            label={refreshLabel}
+            tooltip={refreshTooltip}
+            tooltipSide="top"
+            compact={compact}
+            onPress={usage.refresh}
+            disabled={usage.disabled || usage.busy}
+            testID="sidebar-usage-refresh"
+          >
+            {usage.busy ? (
+              <ThemedLoadingSpinner size={14} uniProps={extraMutedIconColorMapping} />
+            ) : (
+              <ThemedRotateCw size={14} uniProps={extraMutedIconColorMapping} />
+            )}
+          </ToolbarButton>
+        ) : null}
+      </View>
+      {error && sources.length > 0 ? (
+        <Text
+          style={styles.error}
+          numberOfLines={2}
+          accessibilityLiveRegion="polite"
+          testID="sidebar-usage-error"
+        >
+          {error}
+        </Text>
+      ) : null}
+    </View>
   );
 }
 
@@ -123,7 +197,7 @@ export function UsageMoreMenuItem({ onSelect }: { onSelect: () => void }) {
   const typographyKey = useTypographyKey();
   const sources = state.kind === "summary" ? state.sources : NO_SOURCES;
   const measure = useMeasuredSummary(sources, typographyKey);
-  const { line } = useShownSummary(state, measure.layout);
+  const { line } = useShownSummary(state, measure.layout, measure.wrapCountdowns);
 
   if (state.kind === "entry") {
     return (
@@ -155,6 +229,20 @@ const OpenSidebarUsageContext = createContext<(() => void) | null>(null);
  * load only while it is shown.
  */
 export function UsageSidebarRoot({ children }: { children: ReactNode }) {
+  const host = useSidebarUsageHost();
+  const usage = useSidebarUsageQuery(host.serverId);
+  const visible = useAppVisible();
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!visible) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, [visible]);
+  const summary = useMemo(
+    () => ({ ...usage, hostPending: host.pending, now }),
+    [usage, host.pending, now],
+  );
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const openUsage = useCallback(() => {
@@ -165,10 +253,14 @@ export function UsageSidebarRoot({ children }: { children: ReactNode }) {
   const unmountUsage = useCallback(() => setMounted(false), []);
 
   return (
-    <OpenSidebarUsageContext.Provider value={openUsage}>
-      {children}
-      {mounted ? <UsageModal visible={open} onClose={closeUsage} onDismiss={unmountUsage} /> : null}
-    </OpenSidebarUsageContext.Provider>
+    <SidebarUsageContext.Provider value={summary}>
+      <OpenSidebarUsageContext.Provider value={openUsage}>
+        {children}
+        {mounted ? (
+          <UsageModal visible={open} onClose={closeUsage} onDismiss={unmountUsage} />
+        ) : null}
+      </OpenSidebarUsageContext.Provider>
+    </SidebarUsageContext.Provider>
   );
 }
 
@@ -198,8 +290,14 @@ interface MeasuredWidth {
   width: number;
 }
 
-function linesOf(layout: PinnedUsageLayout): UsageSummaryLines {
-  return layout === "wrapped" ? 2 : 1;
+function linesOf(layout: PinnedUsageLayout, wrapCountdowns = false): UsageSummaryLines {
+  return wrapCountdowns || layout === "wrapped" ? 2 : 1;
+}
+
+function resolveLineStyle(wrapCountdowns: boolean, layout: PinnedUsageLayout | null) {
+  if (wrapCountdowns) return styles.wrappedCountdownLine;
+  if (layout === "wrapped") return styles.wrappedLine;
+  return styles.line;
 }
 
 function layoutWidth(event: LayoutChangeEvent): number {
@@ -210,6 +308,7 @@ function layoutWidth(event: LayoutChangeEvent): number {
 interface SummaryLine {
   sources: readonly PinnedUsageSource[];
   layout: PinnedUsageLayout;
+  wrapCountdowns: boolean;
 }
 
 interface MeasuredSummary {
@@ -219,6 +318,8 @@ interface MeasuredSummary {
   measured: boolean;
   /** The richest layout that fits `sources`, or null until every copy has measured them. */
   layout: PinnedUsageLayout | null;
+  /** True when live reset countdowns wrap onto two lines rather than dropping their labels. */
+  wrapCountdowns: boolean;
   onAvailableLayout: (event: LayoutChangeEvent) => void;
   onLabelsLayout: (event: LayoutChangeEvent) => void;
   onCompactLayout: (event: LayoutChangeEvent) => void;
@@ -280,7 +381,7 @@ function useMeasuredSummary(
   const measured = [labelsWidth, compactWidth, valuesWidth].every(
     (width) => width?.key === measureKey,
   );
-  const layout =
+  const measuredLayout =
     sources.length > 0 && measured
       ? choosePinnedUsageLayout({
           available,
@@ -293,10 +394,20 @@ function useMeasuredSummary(
           ),
         })
       : null;
+  const hasCountdowns = sources.some((source) =>
+    source.values.some((value) => Boolean(value.hasCountdown)),
+  );
+  const wrapCountdowns =
+    measuredLayout !== null &&
+    hasCountdowns &&
+    measuredLayout !== "meters" &&
+    measuredLayout !== "labels";
+  const layout = wrapCountdowns ? "labels" : measuredLayout;
   return {
     measureKey,
     measured,
     layout,
+    wrapCountdowns,
     onAvailableLayout,
     onLabelsLayout,
     onCompactLayout,
@@ -314,28 +425,38 @@ function useMeasuredSummary(
 function useShownSummary(
   state: UsageSidebarItemState,
   layout: PinnedUsageLayout | null,
+  wrapCountdowns = false,
 ): { line: SummaryLine | null; lines: UsageSummaryLines } {
   const reservedLines = useUsageSummaryLines((store) => store.lines);
   const rememberLines = useUsageSummaryLines((store) => store.remember);
   const summary = state.kind === "summary" ? state : null;
   const finalLine =
-    summary?.complete && layout !== null ? { sources: summary.sources, layout } : null;
+    summary?.complete && layout !== null
+      ? { sources: summary.sources, layout, wrapCountdowns }
+      : null;
   const [heldLine, setHeldLine] = useState<SummaryLine | null>(null);
   // Adjusted during render, so a final line is on screen in the frame it is chosen.
-  if (finalLine && (heldLine?.sources !== finalLine.sources || heldLine.layout !== layout)) {
+  if (
+    finalLine &&
+    (heldLine?.sources !== finalLine.sources ||
+      heldLine.layout !== finalLine.layout ||
+      heldLine.wrapCountdowns !== finalLine.wrapCountdowns)
+  ) {
     setHeldLine(finalLine);
   }
   // Loading another host, or no pinned value with data: the held line no longer describes it.
   if (!summary && heldLine !== null) setHeldLine(null);
   const line = summary ? (finalLine ?? heldLine) : null;
-  let settledLines: UsageSummaryLines | null = finalLine ? linesOf(finalLine.layout) : null;
+  let settledLines: UsageSummaryLines | null = finalLine
+    ? linesOf(finalLine.layout, finalLine.wrapCountdowns)
+    : null;
   if (state.kind === "entry") settledLines = 1;
   useEffect(() => {
     if (settledLines !== null) rememberLines(settledLines);
   }, [rememberLines, settledLines]);
   let lines = reservedLines;
   if (state.kind === "entry") lines = 1;
-  else if (line) lines = linesOf(line.layout);
+  else if (line) lines = linesOf(line.layout, line.wrapCountdowns);
   return { line, lines };
 }
 
@@ -352,7 +473,7 @@ function UsageSummaryLine({
       {/* Measures the available width from the first frame, so the first final line is
           chosen without waiting for a frame of its own. */}
       <View
-        style={line?.layout === "wrapped" ? styles.wrappedLine : styles.line}
+        style={resolveLineStyle(line?.wrapCountdowns ?? false, line?.layout ?? null)}
         onLayout={measure.onAvailableLayout}
         pointerEvents="none"
       >
@@ -430,21 +551,25 @@ function UsageSummaryMeasurer({
  */
 export const UsageItemButton = memo(function UsageItemButton({
   label,
+  summaryLabel,
   state,
   errorLabel,
   onPress,
   typographyKey = "",
+  tooltipTrigger = false,
 }: {
   label: string;
+  summaryLabel?: string;
   state: UsageSidebarItemState;
   errorLabel: string;
   onPress: () => void;
   typographyKey?: string;
+  tooltipTrigger?: boolean;
 }) {
   const entry = state.kind === "entry";
   const sources = state.kind === "summary" ? state.sources : NO_SOURCES;
   const measure = useMeasuredSummary(sources, typographyKey);
-  const { line, lines } = useShownSummary(state, measure.layout);
+  const { line, lines } = useShownSummary(state, measure.layout, measure.wrapCountdowns);
   const style = useCallback(
     (pressState: HoverablePressState) => [
       styles.trigger,
@@ -467,19 +592,25 @@ export const UsageItemButton = memo(function UsageItemButton({
     ),
     [label],
   );
+  const effectiveSummaryLabel = summaryLabel ?? label;
+  const trigger = (
+    <PressHighlight
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={
+        line ? pinnedUsageLabel(effectiveSummaryLabel, line.sources, errorLabel) : label
+      }
+      aria-busy={!entry && line === null}
+      style={style}
+      highlightStyle={styles.triggerPressed}
+      testID="sidebar-usage"
+    >
+      {entry ? renderEntry : <UsageSummaryLine measure={measure} line={line} />}
+    </PressHighlight>
+  );
   return (
     <View style={styles.container}>
-      <PressHighlight
-        onPress={onPress}
-        accessibilityRole="button"
-        accessibilityLabel={line ? pinnedUsageLabel(label, line.sources, errorLabel) : label}
-        aria-busy={!entry && line === null}
-        style={style}
-        highlightStyle={styles.triggerPressed}
-        testID="sidebar-usage"
-      >
-        {entry ? renderEntry : <UsageSummaryLine measure={measure} line={line} />}
-      </PressHighlight>
+      {tooltipTrigger ? <TooltipTrigger asChild>{trigger}</TooltipTrigger> : trigger}
       <UsageSummaryMeasureCopies sources={sources} measure={measure} />
     </View>
   );
@@ -530,7 +661,10 @@ const PinnedUsageLine = memo(function PinnedUsageLine({
               return (
                 <Fragment key={value.key}>
                   {meter ? (
-                    <View style={[styles.meterSlot, leadStyle]}>
+                    <View
+                      style={[styles.meterSlot, leadStyle]}
+                      testID={measuring ? undefined : "sidebar-usage-meter"}
+                    >
                       <UsageMeter percent={meter.percent} tone={meter.tone} quiet />
                     </View>
                   ) : null}
@@ -564,8 +698,21 @@ const styles = StyleSheet.create((theme) => ({
     width: "100%",
     overflow: "hidden",
   },
+  itemSlot: {
+    flex: 1,
+    minWidth: 0,
+  },
+  row: { flexDirection: "row", alignItems: "center", paddingRight: theme.spacing[2] },
+  rowFull: { paddingRight: 0 },
+  detail: { color: theme.colors.foreground, fontSize: theme.fontSize.sm },
+  error: {
+    color: theme.colors.statusWarning,
+    fontSize: theme.fontSize.sm,
+    paddingHorizontal: theme.spacing[2],
+  },
   trigger: {
-    width: "100%",
+    flex: 1,
+    minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
     overflow: "hidden",
@@ -614,6 +761,15 @@ const styles = StyleSheet.create((theme) => ({
     rowGap: SUMMARY_ROW_GAP,
     maxHeight: 2 * SUMMARY_LINE_HEIGHT + SUMMARY_ROW_GAP,
     overflow: "hidden",
+  },
+  // Countdowns wrap per value without dropping labels on narrow sidebars.
+  wrappedCountdownLine: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    rowGap: SUMMARY_ROW_GAP,
   },
   group: {
     height: SUMMARY_LINE_HEIGHT,

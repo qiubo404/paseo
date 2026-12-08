@@ -20,6 +20,18 @@ import { openChangelog } from "@/changelog";
 const CHECK_INTERVAL_MS = 30 * 60 * 1000;
 
 function renderBody(body: UpdateCalloutBody, t: ReturnType<typeof useTranslation>["t"]): ReactNode {
+  if (body.kind === "notice") {
+    return (
+      <>
+        <SidebarCalloutDescriptionText>
+          {t("desktop.updates.status.officialReleaseAvailable", { version: body.versionLabel })}
+        </SidebarCalloutDescriptionText>
+        <SidebarCalloutDescriptionText>
+          {t("desktop.updates.notificationOnly")}
+        </SidebarCalloutDescriptionText>
+      </>
+    );
+  }
   if (body.kind === "downloading") {
     return (
       <UpdateDownloadingDescription
@@ -57,6 +69,7 @@ export function UpdateCalloutSource() {
   const callouts = useSidebarCallouts();
   const { theme } = useUnistyles();
   const {
+    notificationOnly,
     isDesktopApp,
     updateMode,
     isLoadingSettings,
@@ -94,6 +107,7 @@ export function UpdateCalloutSource() {
 
   useEffect(() => {
     const descriptor = resolveUpdateCalloutDescriptor({
+      notificationOnly: notificationOnly === true,
       isDesktopApp,
       status,
       isInstalling,
@@ -121,6 +135,7 @@ export function UpdateCalloutSource() {
       testID: descriptor.testID,
     });
   }, [
+    notificationOnly,
     availableUpdate,
     callouts,
     downloadProgress,

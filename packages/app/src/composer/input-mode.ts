@@ -33,7 +33,7 @@ export interface ComposerInputModePresentation {
 const PRESENTATION_BY_MODE: Record<ComposerInputMode, ComposerInputModePresentation> = {
   chat: {
     showAttachments: true,
-    showVoice: true,
+    showVoice: false,
     showAutocomplete: true,
     showAgentControls: true,
     showUsage: true,

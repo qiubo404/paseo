@@ -1,9 +1,11 @@
+import { usageCopy } from "./copy";
 import type { TFunction } from "i18next";
 import { i18n } from "@/i18n/i18next";
 import {
   formatPct,
   formatDisplayPct,
   formatProviderUsageLabel,
+  formatResetCountdown,
   formatShortAmount,
   formatUsageAccountName,
 } from "./format";
@@ -30,10 +32,12 @@ export interface PinnedUsageValue {
   label: string;
   /** What the line shows: a window's percent ("31%") or a balance's amount ("$14/$50"). */
   valueText: string;
-  /** The short name ("5h"), empty for none, or the full label when the source sends none. */
+  /** Reset countdown when known, else the short name ("5h"), empty for none, or the full label. */
   shortLabel: string;
   /** Bare period token ("5h", "wk", "mo") used when full short labels overflow the sidebar row. */
   compactLabel: string;
+  /** Whether `shortLabel` is a live reset countdown that should stay visible when wrapped. */
+  hasCountdown?: boolean;
   /** A window's share, under the user's used/remaining preference. Balances have no meter. */
   meter: { percent: number; tone: UsageTone } | null;
 }
@@ -161,18 +165,30 @@ function pinnedWindow(
   entry: UsageReportEntry,
   window: UsageWindow,
   preferences: UsagePreferences,
+  now: number,
   t: TFunction,
 ): PinnedUsageValue | null {
   const percent = displayPercent(window, preferences.displayAs);
   if (percent === null) return null;
   const name = formatProviderUsageLabel(window.id, window.label, t);
-  const shortLabel = window.shortLabel ?? name;
+  const baseShortLabel = window.shortLabel ?? name;
+  const countdown = formatResetCountdown(window.resetsAt, now);
+  let resetDescription = countdown;
+  if (countdown && countdown !== usageCopy.pendingReset) {
+    resetDescription = usageCopy.resetsIn(countdown);
+  }
   return {
     key: `${entry.id}/${window.id}`,
-    label: `${describe(entry, name)} ${formatDisplayPct(percent, preferences.displayAs, undefined, t)}`,
+    label: [
+      `${describe(entry, name)} ${formatDisplayPct(percent, preferences.displayAs, undefined, t)}`,
+      resetDescription,
+    ]
+      .filter(Boolean)
+      .join(" · "),
     valueText: formatPct(percent),
-    shortLabel,
-    compactLabel: compactShortLabel(shortLabel),
+    shortLabel: countdown ?? baseShortLabel,
+    compactLabel: compactShortLabel(baseShortLabel),
+    hasCountdown: countdown !== null,
     meter: { percent, tone: windowTone(window) },
   };
 }
@@ -216,6 +232,7 @@ function pinnedBalance(
     valueText,
     shortLabel,
     compactLabel: compactShortLabel(shortLabel),
+    hasCountdown: false,
     meter: null,
   };
 }
@@ -228,6 +245,7 @@ function pinnedBalance(
 export function resolvePinnedUsage(
   reports: readonly UsageReportEntry[],
   preferences: UsagePreferences,
+  now: number = Date.now(),
   t: TFunction = i18n.t,
 ): PinnedUsageSource[] {
   const pins = effectiveUsagePins(preferences, reports);
@@ -238,7 +256,7 @@ export function resolvePinnedUsage(
     const pinned = (pin: UsagePin) => pins.some((existing) => sameUsagePin(existing, pin));
     const windows = snapshot.report.windows
       .filter((window) => pinned({ sourceId, windowId: window.id }))
-      .map((window) => pinnedWindow(entry, window, preferences, t));
+      .map((window) => pinnedWindow(entry, window, preferences, now, t));
     const balances = (snapshot.report.balances ?? [])
       .filter((balance) => pinned({ sourceId, balanceId: balance.id }))
       .map((balance) => pinnedBalance(entry, balance, t));

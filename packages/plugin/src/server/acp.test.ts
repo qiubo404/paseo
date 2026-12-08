@@ -849,6 +849,87 @@ describe("runAcpProvider", () => {
     }
   });
 
+  it.each(["new", "restored"])(
+    "follows native Plan tool approvals in a %s session",
+    async (kind) => {
+      const sessionId = "connector-session";
+      const harness = connectorHarness({
+        capabilities: { loadSession: true },
+        configOptions: [
+          {
+            id: "mode",
+            name: "Mode",
+            category: "mode",
+            type: "select",
+            currentValue: "default",
+            options: [
+              { value: "default", name: "Default" },
+              { value: "plan", name: "Plan" },
+            ],
+          },
+        ],
+      });
+      const description = "Approve tool requests without asking.";
+      const connection = await runAcpProvider({
+        id: "native-plan",
+        label: "Native Plan",
+        connector: harness.connector,
+        acpOptions: { autoAcceptNativeModes: [{ id: "plan", description }] },
+      }).connect({
+        versions: [1],
+        capabilities: ["session.configure", "permission", "session.persistence"],
+      });
+      const events: ProviderEvent[] = [];
+      connection.onEvent((event) => events.push(event));
+      try {
+        const input = openInput();
+        input.config.mode = kind === "restored" ? "plan" : "default";
+        if (kind === "restored") input.persistence = { version: 1, data: { sessionId } };
+        await connection.send(input);
+        await waitForEvent(events, (event) => event.type === "session.ready");
+        const agent = harness.instances.at(-1)!;
+        expect(countRequests(agent, kind === "restored" ? "session/load" : "session/new")).toBe(1);
+        const changeMode = (currentModeId: string) =>
+          agent.notify("session/update", {
+            sessionId,
+            update: { sessionUpdate: "current_mode_update", currentModeId },
+          });
+        if (kind === "new") changeMode("plan");
+        expect(
+          await waitForEvent(
+            events,
+            (event) => event.type === "session.config" && event.config.mode === "plan",
+          ),
+        ).toMatchObject({
+          config: {
+            modes: expect.arrayContaining([
+              expect.objectContaining({ id: "plan", label: "Plan", description }),
+            ]),
+          },
+        });
+        const requestRead = (toolCallId: string) =>
+          agent.request("session/request_permission", {
+            sessionId,
+            toolCall: { toolCallId, title: "Read file", kind: "read" },
+            options: [{ optionId: "once", kind: "allow_once", name: "Allow once" }],
+          });
+        for (const id of ["read-1", "read-2"]) {
+          await expect(requestRead(id)).resolves.toEqual({
+            outcome: { outcome: "selected", optionId: "once" },
+          });
+        }
+        expect(events.some((event) => event.type === "session.permission")).toBe(false);
+        changeMode("default");
+        void requestRead("read-3");
+        expect(
+          await waitForEvent(events, (event) => event.type === "session.permission"),
+        ).toMatchObject({ request: { id: "permission:read-3" } });
+      } finally {
+        await connection.close();
+      }
+    },
+  );
+
   it("accepts a prompt as soon as the session reports ready", async () => {
     const { connector } = connectorHarness();
     const connection = await runAcpProvider({

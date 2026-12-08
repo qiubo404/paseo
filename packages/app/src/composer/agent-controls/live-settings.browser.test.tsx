@@ -197,6 +197,7 @@ function LiveSheet({ toast, height = SHEET_FRAME_HEIGHT }: { toast: ToastApi; he
     [agent?.controls, agent?.options, onSetOption],
   );
   const items = useAgentControlItems({
+    provider: "claude",
     surface: "sheet",
     presentation: PRESENTATION,
     thinking,

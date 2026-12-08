@@ -92,7 +92,7 @@ bounds. Android leaves the chat and composer out of the accessibility tree while
 suggestions are open, so the composer bounds come from a snapshot with an empty
 input in the same keyboard state. The queries are partial names with known best
 matches: in chat `/mo` finds the mock provider's `/mock` command, in drafts
-`/release` finds this repository's `release-beta` skill for the first Claude model,
+`/paseo-release` finds this repository's `paseo-release-beta` skill for the first Claude model,
 and `@app` finds `packages/app`. It then submits a long
 fixture from each host and checks native stream displacement twice: after the
 response settles, and after returning to the bottom and letting the scrollbar

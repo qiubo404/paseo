@@ -135,8 +135,12 @@ export function useMarkdownSource(
   const preDecodedFlags = sources.map(
     (_source, index) => results[index]?.data?.preDecoded === true,
   );
+  const imageAttachments: Record<string, AttachmentMetadata> = {};
   results.forEach((result, index) => {
-    if (result.data) resolved.set(sources[index]!, result.data.uri);
+    if (result.data) {
+      resolved.set(sources[index]!, result.data.uri);
+      imageAttachments[result.data.uri] = result.data.attachment;
+    }
   });
   const displayUrls = sources.map(
     (source) =>
@@ -170,6 +174,7 @@ export function useMarkdownSource(
   );
   const pendingImages = new Set(sources.filter((_source, index) => statuses[index] === "pending"));
   return {
+    imageAttachments,
     markdown: prepared.render(resolved, unavailableImages, pendingImages),
     linkRecognition: prepared.linkRecognition,
     linkSource: prepared.linkSource,

@@ -10,6 +10,7 @@ function project(input: {
   projectKey: string | null;
   projectId: string;
   projectName: string;
+  serverId?: string;
 }): HostProjectListItem {
   return {
     ...input,
@@ -17,7 +18,7 @@ function project(input: {
     iconWorkingDir: `/work/${input.projectId}`,
     hosts: [
       {
-        serverId: "host",
+        serverId: input.serverId ?? "host",
         projectId: input.projectId,
         iconWorkingDir: `/work/${input.projectId}`,
         worktreeSupport: "supported",
@@ -28,6 +29,42 @@ function project(input: {
 }
 
 describe("useNewWorkspaceProjectPicker", () => {
+  it("keeps the selected project when the next host has only an unrelated project", () => {
+    const selected = project({
+      viewKey: "etf",
+      projectKey: "etf",
+      projectId: "etf-a",
+      projectName: "ETF advisor",
+    });
+    const unrelated = project({
+      viewKey: "apphub",
+      projectKey: "apphub",
+      projectId: "apphub-b",
+      projectName: "AppHub",
+      serverId: "other",
+    });
+    const projects = [selected, unrelated];
+    const { result, rerender } = renderHook(
+      ({ serverId }) =>
+        useNewWorkspaceProjectPicker({
+          selectedServerId: serverId,
+          projects,
+          routeProject: selected,
+          routeProjectContextViewKey: selected.viewKey,
+          lastActiveProject: selected,
+          allowAllProjects: true,
+        }),
+      { initialProps: { serverId: "host" } },
+    );
+    act(() => result.current.retainSelectedProject());
+    rerender({ serverId: "other" });
+    expect(result.current.selectedProject).toEqual(selected);
+    expect(result.current.projectTriggerLabel).toBe("ETF advisor");
+    expect(result.current.selectedSourceDirectory).toBeNull();
+    rerender({ serverId: "host" });
+    expect(result.current.selectedProject).toEqual(selected);
+    expect(result.current.selectedSourceDirectory).toBe("/work/etf-a");
+  });
   it("preserves a manual choice when the routed project hydrates", () => {
     const routePlacement = project({
       viewKey: '["host","route-local"]',

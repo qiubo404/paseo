@@ -205,6 +205,20 @@ export const zhCN: TranslationResources = {
       loadFailed: "无法加载队列",
       retry: "重试",
     },
+    imageReview: {
+      saveToChat: "保存到聊天",
+      preparing: "正在准备图片评审…",
+      prepareFailed: "无法准备图片评审：{{reason}}",
+      saveFailed: "评审保存失败：{{reason}}",
+      unsaved: "这次评审还有未保存的修改。",
+      discard: "放弃",
+      continueEditing: "继续编辑",
+      commentNumber: "评论 {{number}}",
+      comment: "添加评论",
+      hint: "点击图片添加评论，拖动平移，滚动缩放。",
+      delete: "删除",
+      done: "完成",
+    },
     attachments: {
       addImage: "添加图片",
       pasteImage: "粘贴图片",
@@ -354,6 +368,14 @@ export const zhCN: TranslationResources = {
     },
   },
   message: {
+    imageCopy: "复制图片",
+    imageCopying: "正在复制图片...",
+    imageCopied: "图片已复制",
+    imageCopyFailed: "无法复制图片：{{reason}}",
+    imageAddToChat: "添加到聊天框",
+    imageAddingToChat: "正在添加图片...",
+    imageAddFailed: "无法添加图片：{{reason}}",
+    imageAddInvalid: "图片数据不可用",
     diagram: {
       diagram: "图表",
       zoomIn: "放大",
@@ -1306,6 +1328,8 @@ export const zhCN: TranslationResources = {
       terminalUnavailable: "此终端已不可用",
       projectUnavailable: "此项目已不可用",
     },
+    usageHost: "侧边栏额度主机",
+    refreshUsage: "刷新当前聊天额度",
     statusGroupAccessibility: "{{label}} 分组",
     heartbeatCount_one: "{{count}} 个心跳",
     heartbeatCount_other: "{{count}} 个心跳",
@@ -1517,6 +1541,20 @@ export const zhCN: TranslationResources = {
     },
   },
   newWorkspace: {
+    defaults: {
+      modelsLoadFailed: "无法加载主机模型：{{reason}}。请重新选择主机或刷新后重试。",
+      noModels: "该主机暂无可用模型，请检查提供方配置或选择其他主机。",
+      loading: "正在加载工作区配置…",
+      loadFailed: "无法读取项目配置：{{reason}}",
+      saveFailed: "工作区已创建，但项目配置保存失败：{{reason}}",
+      hostUnavailable: "主机 {{value}} 当前不可用，请重新连接或选择主机。",
+      projectUnavailable: "请在所选主机上选择对应项目，或切换主机。",
+      isolationUnavailable: "已记忆的隔离方式不可用，请重新选择隔离方式。",
+      providerUnavailable: "所选主机上的 {{value}} 不可用，请重新选择模型。",
+      modelUnavailable: "所选主机上的模型 {{value}} 不可用，请重新选择模型。",
+      modeUnavailable: "权限模式 {{value}} 不可用，请重新选择权限模式。",
+      thinkingUnavailable: "思考等级 {{value}} 不可用，请重新选择思考等级。",
+    },
     title: "新建 workspace",
     create: "创建",
     isolation: {
@@ -1652,7 +1690,9 @@ export const zhCN: TranslationResources = {
       loadFailed: "无法加载桌面 daemon 状态。",
     },
     updates: {
+      notificationOnly: "Paseo Review 仅提醒官方新版。需要合并官方代码并重新打包后更新定制版。",
       status: {
+        officialReleaseAvailable: "官方已发布 {{version}}。",
         checking: "正在检查 app 更新...",
         installing: "正在安装 app 更新...",
         downloadingVersionProgress: "正在下载 {{version}}... {{percent}}%",
@@ -1683,6 +1723,7 @@ export const zhCN: TranslationResources = {
       installError: "无法安装 desktop app 更新。",
       callout: {
         downloadingTitle: "正在下载更新",
+        officialReleaseTitle: "官方发布了新版本",
         installingTitle: "正在安装更新",
         failedTitle: "更新失败",
         availableTitle: "有可用更新",
@@ -3753,6 +3794,9 @@ export const zhCN: TranslationResources = {
       metadata: {
         title: "元数据生成",
         info: "注入到 Paseo 用来生成元数据的 AI prompts 中的 Project 专属指令，可用于强制执行团队约定，例如分支命名、提交风格或 PR 格式",
+        titleRules: "标题规则",
+        titleRulesPlaceholder:
+          "使用「应用简称 | 任务摘要」，例如：tpsc | 修复图片导出。留空使用默认规则。",
         branchName: "分支名称",
         branchNamePlaceholder: "分支以 feat/ 或 fix/ 开头，个人分支使用 mb/",
         commitMessage: "提交消息",

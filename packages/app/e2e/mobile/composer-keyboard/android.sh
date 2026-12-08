@@ -551,7 +551,7 @@ run_host_overlays() {
   fi
   # Chat lists the mock provider's command; drafts list the release skills in
   # this repository's .claude/skills for the selected Claude model.
-  local command_query=/release command_match=/release-beta command_inserted="/release-beta "
+  local command_query=/paseo-release command_match=/paseo-release-beta command_inserted="/paseo-release-beta "
   if [[ "${host}" == chat ]]; then command_query=/mo command_match=/mock command_inserted="/mock "; fi
   for order in keyboard-closed before-keyboard after-keyboard; do
     check_autocomplete "${host}" "${order}" commands "${command_query}" "${command_match}" "${command_inserted}"

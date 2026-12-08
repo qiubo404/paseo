@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { ImageReviewComment } from "@/attachments/image-review";
 import { persist } from "zustand/middleware";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { AttachmentMetadata, WorkspaceFileComposerAttachment } from "@/attachments/types";
@@ -16,6 +17,7 @@ import { useWorkspaceAttachmentsStore } from "@/attachments/workspace-attachment
 import {
   applyClearDraftRecord,
   editDraftRecordText,
+  appendDraftImage,
   collectReferencedAttachmentIdsFromState,
   DRAFT_STORE_VERSION,
   DraftStoreStateSchema,
@@ -77,6 +79,12 @@ interface DraftStoreActions {
   attachWorkspaceFile: (input: {
     draftKey: string;
     attachment: WorkspaceFileComposerAttachment;
+  }) => Promise<void>;
+  attachImage: (input: {
+    draftKey: string;
+    metadata: AttachmentMetadata;
+    comments?: ImageReviewComment[];
+    replaceImageId?: string;
   }) => Promise<void>;
   getCreateModalDraft: () => DraftInput | null;
   saveCreateModalDraft: (draft: DraftInput | null) => void;
@@ -490,6 +498,27 @@ export const useDraftStore = create<DraftStore>()(
           const { [draftKey]: _removed, ...others } = state.metadataByDraftKey;
           return { metadataByDraftKey: others };
         });
+      },
+
+      attachImage: async ({ draftKey, metadata, comments, replaceImageId }) => {
+        await get().hydrateDraftInput({ draftKey });
+        set((state) => ({
+          drafts: {
+            ...state.drafts,
+            [draftKey]: appendDraftImage(
+              state.drafts[draftKey],
+              metadata,
+              Date.now(),
+              comments,
+              replaceImageId,
+            ),
+          },
+          attachmentFocusRequestByDraftKey: {
+            ...state.attachmentFocusRequestByDraftKey,
+            [draftKey]: (state.attachmentFocusRequestByDraftKey[draftKey] ?? 0) + 1,
+          },
+        }));
+        scheduleAttachmentGc();
       },
 
       attachWorkspaceFile: async ({ draftKey, attachment }) => {

@@ -206,6 +206,14 @@ export const es: TranslationResources = {
       loadFailed: "No se pudo cargar la cola",
       retry: "Reintentar",
     },
+    imageReview: {
+      ...en.composer.imageReview,
+      commentNumber: "Comentario {{number}}",
+      comment: "Añadir comentario",
+      hint: "Haz clic para comentar. Arrastra para mover y desplázate para ampliar.",
+      delete: "Eliminar",
+      done: "Listo",
+    },
     attachments: {
       addImage: "Agregar imagen",
       pasteImage: "Pegar imagen",
@@ -359,6 +367,14 @@ export const es: TranslationResources = {
     },
   },
   message: {
+    imageCopy: "Copiar imagen",
+    imageCopying: "Copiando imagen...",
+    imageCopied: "Imagen copiada",
+    imageCopyFailed: "No se pudo copiar la imagen: {{reason}}",
+    imageAddToChat: "Añadir al chat",
+    imageAddingToChat: "Añadiendo imagen...",
+    imageAddFailed: "No se pudo añadir la imagen: {{reason}}",
+    imageAddInvalid: "Los datos de la imagen no están disponibles",
     diagram: {
       diagram: "Diagrama",
       zoomIn: "Acercar",
@@ -1350,6 +1366,8 @@ export const es: TranslationResources = {
       terminalUnavailable: "La terminal ya no está disponible",
       projectUnavailable: "El proyecto ya no está disponible",
     },
+    usageHost: "Servidor de uso de la barra lateral",
+    refreshUsage: "Actualizar uso del chat actual",
     statusGroupAccessibility: "Grupo {{label}}",
     heartbeatCount_one: "{{count}} latido",
     heartbeatCount_other: "{{count}} latidos",
@@ -1564,6 +1582,24 @@ export const es: TranslationResources = {
     },
   },
   newWorkspace: {
+    defaults: {
+      modelsLoadFailed:
+        "Could not load host models: {{reason}}. Reselect the host or refresh to retry.",
+      noModels:
+        "No models are available on this host. Check provider configuration or choose another host.",
+      loading: "Loading workspace configuration…",
+      loadFailed: "Could not load project configuration: {{reason}}",
+      saveFailed: "Workspace created, but its project configuration could not be saved: {{reason}}",
+      hostUnavailable: "Host {{value}} is unavailable. Reconnect or choose a host.",
+      projectUnavailable:
+        "This project is unavailable on the selected host. Choose a host for this project.",
+      isolationUnavailable:
+        "The saved workspace isolation is unavailable. Choose an isolation mode.",
+      providerUnavailable: "Provider {{value}} is unavailable on this host. Choose a model.",
+      modelUnavailable: "Model {{value}} is unavailable on this host. Choose a model.",
+      modeUnavailable: "Permission mode {{value}} is unavailable. Choose a permission mode.",
+      thinkingUnavailable: "Thinking level {{value}} is unavailable. Choose a thinking level.",
+    },
     title: "Nuevo espacio de trabajo",
     create: "Crear",
     isolation: {
@@ -1701,7 +1737,10 @@ export const es: TranslationResources = {
       loadFailed: "No se puede cargar el estado del demonio del escritorio.",
     },
     updates: {
+      notificationOnly:
+        "Paseo Review solo avisa de versiones oficiales. Integra los cambios oficiales y vuelve a compilar la aplicación personalizada.",
       status: {
+        officialReleaseAvailable: "La versión oficial {{version}} está disponible.",
         checking: "Buscando actualizaciones de la aplicación...",
         installing: "Instalando actualización de la aplicación...",
         downloadingVersionProgress: "Descargando {{version}}... {{percent}}%",
@@ -1737,6 +1776,7 @@ export const es: TranslationResources = {
       installError: "No se puede instalar la actualización de la aplicación de escritorio.",
       callout: {
         downloadingTitle: "Descargando actualización",
+        officialReleaseTitle: "Nueva versión oficial",
         installingTitle: "Instalando actualización",
         failedTitle: "La actualización falló",
         availableTitle: "Actualización disponible",
@@ -3874,6 +3914,9 @@ export const es: TranslationResources = {
       metadata: {
         title: "Generación de metadatos",
         info: "Instrucciones específicas del proyecto inyectadas en los mensajes de IA quePaseoutiliza para generar metadatos; úselas para hacer cumplir las convenciones de su equipo, como la denominación de ramas, el estilo de confirmación o el formatoPR.",
+        titleRules: "Reglas del título",
+        titleRulesPlaceholder:
+          "Usa abreviatura de la app | resumen de la tarea. Ejemplo: tpsc | Corregir exportación de imágenes. Déjalo vacío para usar la regla predeterminada.",
         branchName: "Nombres de sucursales",
         branchNamePlaceholder: "Prefijo ramas con feat/ o fix/, mb/ para ramas personales",
         commitMessage: "Confirmar mensajes",

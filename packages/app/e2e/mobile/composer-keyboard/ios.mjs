@@ -34,7 +34,11 @@ const grownPrefix = "grown line one\ngrown line two\ngrown line three\n";
 // tapping the best match.
 const fileCase = { text: "@app", expected: "packages/app", inserted: '"packages/app"' };
 // The release skills ship in this repository's .claude/skills.
-const skillCase = { text: "/release", expected: "/release-beta", inserted: "/release-beta " };
+const skillCase = {
+  text: "/paseo-release",
+  expected: "/paseo-release-beta",
+  inserted: "/paseo-release-beta ",
+};
 // The chat fixture's mock provider lists one command.
 const chatCommandCase = { text: "/mo", expected: "/mock", inserted: "/mock " };
 

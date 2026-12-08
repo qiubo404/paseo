@@ -36,6 +36,7 @@ export interface HostFilterProps {
   hang?: boolean;
   triggerTestID?: string;
   hostOptionTestID?: (serverId: string) => string;
+  title?: string;
 }
 
 /**
@@ -52,6 +53,7 @@ export function HostFilter({
   hang = false,
   triggerTestID,
   hostOptionTestID,
+  title,
 }: HostFilterProps): ReactElement {
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const filterAnchorRef = useRef<View>(null);
@@ -107,7 +109,7 @@ export function HostFilter({
       anchorRef={filterAnchorRef}
       includeAllHost={includeAllHost}
       searchable={false}
-      title="Filter by host"
+      title={title ?? "Filter by host"}
       desktopPlacement="bottom-start"
       hostOptionTestID={hostOptionTestID}
     >
@@ -118,7 +120,7 @@ export function HostFilter({
           style={triggerStyle}
           testID={triggerTestID}
           accessibilityRole="button"
-          accessibilityLabel={`Filter: ${selectedHostLabel}`}
+          accessibilityLabel={`${title ?? "Filter"}: ${selectedHostLabel}`}
         >
           {renderTriggerContent}
         </ComboboxTrigger>

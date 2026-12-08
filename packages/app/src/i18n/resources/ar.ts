@@ -205,6 +205,14 @@ export const ar: TranslationResources = {
       loadFailed: "تعذر تحميل قائمة الانتظار",
       retry: "إعادة المحاولة",
     },
+    imageReview: {
+      ...en.composer.imageReview,
+      commentNumber: "تعليق {{number}}",
+      comment: "إضافة تعليق",
+      hint: "انقر على الصورة لإضافة تعليق. اسحب للتحريك ومرر للتكبير.",
+      delete: "حذف",
+      done: "تم",
+    },
     attachments: {
       addImage: "أضف صورة",
       pasteImage: "لصق صورة",
@@ -354,6 +362,14 @@ export const ar: TranslationResources = {
     },
   },
   message: {
+    imageCopy: "نسخ الصورة",
+    imageCopying: "جارٍ نسخ الصورة...",
+    imageCopied: "تم نسخ الصورة",
+    imageCopyFailed: "تعذر نسخ الصورة: {{reason}}",
+    imageAddToChat: "إضافة إلى مربع المحادثة",
+    imageAddingToChat: "جارٍ إضافة الصورة...",
+    imageAddFailed: "تعذرت إضافة الصورة: {{reason}}",
+    imageAddInvalid: "بيانات الصورة غير متاحة",
     diagram: {
       diagram: "مخطط",
       zoomIn: "تكبير",
@@ -1314,6 +1330,8 @@ export const ar: TranslationResources = {
       terminalUnavailable: "لم تعد الطرفية متاحة",
       projectUnavailable: "لم يعد المشروع متاحًا",
     },
+    usageHost: "خادم الاستخدام في الشريط الجانبي",
+    refreshUsage: "تحديث استخدام المحادثة الحالية",
     statusGroupAccessibility: "مجموعة {{label}}",
     heartbeatCount_zero: "النبضات الدورية: {{count}}",
     heartbeatCount_one: "النبضات الدورية: {{count}}",
@@ -1532,6 +1550,24 @@ export const ar: TranslationResources = {
     },
   },
   newWorkspace: {
+    defaults: {
+      modelsLoadFailed:
+        "Could not load host models: {{reason}}. Reselect the host or refresh to retry.",
+      noModels:
+        "No models are available on this host. Check provider configuration or choose another host.",
+      loading: "Loading workspace configuration…",
+      loadFailed: "Could not load project configuration: {{reason}}",
+      saveFailed: "Workspace created, but its project configuration could not be saved: {{reason}}",
+      hostUnavailable: "Host {{value}} is unavailable. Reconnect or choose a host.",
+      projectUnavailable:
+        "This project is unavailable on the selected host. Choose a host for this project.",
+      isolationUnavailable:
+        "The saved workspace isolation is unavailable. Choose an isolation mode.",
+      providerUnavailable: "Provider {{value}} is unavailable on this host. Choose a model.",
+      modelUnavailable: "Model {{value}} is unavailable on this host. Choose a model.",
+      modeUnavailable: "Permission mode {{value}} is unavailable. Choose a permission mode.",
+      thinkingUnavailable: "Thinking level {{value}} is unavailable. Choose a thinking level.",
+    },
     title: "مساحة عمل جديدة",
     create: "يخلق",
     isolation: {
@@ -1669,7 +1705,10 @@ export const ar: TranslationResources = {
       loadFailed: "غير قادر على تحميل حالة البرنامج الخفي لسطح المكتب.",
     },
     updates: {
+      notificationOnly:
+        "يُعلم Paseo Review بالإصدارات الرسمية فقط. ادمج التغييرات الرسمية وأعد بناء التطبيق المخصص لتحديثه.",
       status: {
+        officialReleaseAvailable: "الإصدار الرسمي {{version}} متاح.",
         checking: "جارٍ التحقق من وجود تحديثات للتطبيق...",
         installing: "جارٍ تثبيت تحديث التطبيق...",
         downloadingVersionProgress: "جارٍ تنزيل {{version}}... {{percent}}%",
@@ -1700,6 +1739,7 @@ export const ar: TranslationResources = {
       installError: "غير قادر على تثبيت تحديث تطبيق سطح المكتب.",
       callout: {
         downloadingTitle: "جارٍ تنزيل التحديث",
+        officialReleaseTitle: "إصدار رسمي جديد",
         installingTitle: "تثبيت التحديث",
         failedTitle: "فشل التحديث",
         availableTitle: "التحديث متاح",
@@ -3838,6 +3878,9 @@ export const ar: TranslationResources = {
       metadata: {
         title: "توليد البيانات الوصفية",
         info: "تعليمات خاصة بالمشروع يتم إدخالها في الذكاء الاصطناعي الذي يستخدمه Paseo لإنشاء بيانات التعريف - استخدمها لفرض اصطلاحات فريقك مثل تسمية الفرع أو نمط الالتزام أو تنسيق PR",
+        titleRules: "قواعد العنوان",
+        titleRulesPlaceholder:
+          "استخدم اختصار التطبيق | ملخص المهمة. مثال: tpsc | إصلاح تصدير الصور. اتركه فارغًا لاستخدام القاعدة الافتراضية.",
         branchName: "اسماء الفروع",
         branchNamePlaceholder: "بادئة الفروع بـ fet/ أو Fix/, mb/ للفروع الشخصية",
         commitMessage: "ارتكاب الرسائل",

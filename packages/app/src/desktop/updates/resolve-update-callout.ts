@@ -3,6 +3,7 @@ import type { DesktopAppUpdateDownloadProgress } from "@/desktop/updates/desktop
 import { i18n } from "@/i18n/i18next";
 
 export type UpdateCalloutBody =
+  | { kind: "notice"; versionLabel: string | null }
   | { kind: "available"; versionLabel: string | null; readyToInstall?: boolean }
   | { kind: "downloading"; versionLabel: string | null; percent: number }
   | { kind: "installing" }
@@ -30,6 +31,7 @@ export interface UpdateCalloutDescriptor {
 }
 
 export interface ResolveUpdateCalloutInput {
+  notificationOnly?: boolean;
   isDesktopApp: boolean;
   status: DesktopAppUpdateStatus;
   isInstalling: boolean;
@@ -113,6 +115,21 @@ export function resolveUpdateCalloutDescriptor(
   const latestVersion =
     input.availableUpdate?.latestVersion ?? input.downloadProgress?.version ?? null;
   const dismissalKey = `desktop-update:${input.status}:${latestVersion ?? "unknown"}`;
+
+  if (input.notificationOnly) {
+    if (!isAvailable) return null;
+    return {
+      id: "desktop-update",
+      dismissalKey,
+      priority: 200,
+      title: i18n.t("desktop.updates.callout.officialReleaseTitle"),
+      body: { kind: "notice", versionLabel: formatVersionLabel(latestVersion) },
+      showGiftIcon: true,
+      variant: "default",
+      actions: [],
+      testID: "update-callout",
+    };
+  }
 
   const { title, body } = resolveCalloutPresentation({
     isError,

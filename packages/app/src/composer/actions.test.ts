@@ -827,6 +827,36 @@ describe("enqueueComposerAgentMessage", () => {
     ]);
   });
 
+  it("preserves the reviewed image and its comments when retrying a failed enqueue", async () => {
+    const input = {
+      agentId: "agent",
+      text: "Review",
+      attachments: [
+        {
+          kind: "image" as const,
+          metadata: imageWithId("review-queue"),
+          comments: [{ id: "review-one", x: 0.25, y: 0.75, text: "Adjust padding" }],
+        },
+      ],
+      uploadImages: passthroughUploadImages,
+    };
+    const offline = createFakeSendClient({ rejection: new Error("offline") });
+    await expect(enqueueComposerAgentMessage({ ...input, client: offline })).rejects.toThrow(
+      "offline",
+    );
+    const client = createFakeSendClient();
+    await enqueueComposerAgentMessage({ ...input, client });
+    expect(client.calls).toHaveLength(1);
+    expect(client.calls[0]?.options.attachments).toEqual([
+      expect.objectContaining({
+        type: "text",
+        text: expect.stringContaining("Adjust padding（位置：x 25%，y 75%）"),
+      }),
+      expect.objectContaining({ type: "uploaded_file", id: "upload_review-queue", role: "image" }),
+    ]);
+    expect(client.calls[0]?.options.attachments).toEqual(offline.calls[0]?.options.attachments);
+  });
+
   it("sends nothing for an empty message with no attachments", async () => {
     const client = createFakeSendClient();
 

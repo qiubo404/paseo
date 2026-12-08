@@ -6,6 +6,7 @@ import { UUID } from "builder-util-runtime";
 import log from "electron-log/main";
 import { autoUpdater } from "electron-updater";
 import { getDesktopSettingsStore } from "../settings/desktop-settings-electron.js";
+import { checkReviewRelease } from "./review-update-check.js";
 import {
   createAppUpdateService,
   type AppUpdateCheckResult,
@@ -392,7 +393,8 @@ const appUpdatePacing = createAppUpdatePacing({
 
 const appUpdateService = createAppUpdateService({
   runtime: new ElectronAppUpdateRuntime(),
-  isPackaged: () => app.isPackaged,
+  // Review builds read release metadata separately and never initialize the installer.
+  isPackaged: () => app.isPackaged && !app.getVersion().includes("-review."),
   now: () => Date.now(),
   bucket: async (version) => rolloutBucket(await getStagingUserId(), version),
   pacing: appUpdatePacing,
@@ -443,12 +445,14 @@ export async function checkForAppUpdate({
   autoDownload?: boolean;
 }): Promise<AppUpdateCheckResult> {
   updateLifecycleLog.checkStarted({ currentVersion, releaseChannel, intent });
-  const result = await appUpdateService.checkForAppUpdate({
-    currentVersion,
-    releaseChannel,
-    intent,
-    autoDownload,
-  });
+  const result = app.getVersion().includes("-review.")
+    ? await checkReviewRelease(currentVersion)
+    : await appUpdateService.checkForAppUpdate({
+        currentVersion,
+        releaseChannel,
+        intent,
+        autoDownload,
+      });
   updateLifecycleLog.checkCompleted({
     currentVersion,
     targetVersion: result.latestVersion,
@@ -471,6 +475,14 @@ export async function downloadAndInstallUpdate(
   },
   onBeforeQuit?: () => Promise<void>,
 ): Promise<AppUpdateInstallResult> {
+  if (app.getVersion().includes("-review.")) {
+    return {
+      installed: false,
+      version: currentVersion,
+      message:
+        "Paseo Review only reports official releases. Update it by rebuilding the custom app.",
+    };
+  }
   return appUpdateService.downloadAndInstallUpdate(
     { currentVersion, releaseChannel },
     onBeforeQuit,
@@ -486,6 +498,7 @@ export async function installAppUpdateOnQuit({
   releaseChannel: AppReleaseChannel;
   signal: AbortSignal;
 }): Promise<boolean> {
+  if (app.getVersion().includes("-review.")) return false;
   if (
     !shouldInstallAppUpdateOnQuit({
       platform: process.platform,

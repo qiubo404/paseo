@@ -139,6 +139,73 @@ describe("resolveUsageSidebarItem", () => {
 });
 
 describe("resolvePinnedUsage", () => {
+  it("replaces cycle labels with each window's reset countdown without changing percentages", () => {
+    const now = Date.parse("2026-10-21T08:00:00.000Z");
+    const entry = report({
+      sourceId: "claude",
+      sourceLabel: "Claude",
+      windows: [
+        {
+          id: "session",
+          label: "Session",
+          shortLabel: "5h",
+          usedPct: 67,
+          summary: true,
+          resetsAt: new Date(now + 135 * 60_000).toISOString(),
+        },
+        {
+          id: "weekly",
+          label: "Weekly",
+          shortLabel: "wk",
+          usedPct: 21,
+          summary: true,
+          resetsAt: new Date(now + 80 * 60 * 60_000).toISOString(),
+        },
+      ],
+    });
+    const summary = (time: number, displayAs: UsagePreferences["displayAs"] = "used") =>
+      resolvePinnedUsage([entry], preferences(null, displayAs), time)[0]!.values;
+
+    expect(
+      summary(now).map(({ shortLabel, valueText, label, hasCountdown }) => ({
+        shortLabel,
+        valueText,
+        label,
+        hasCountdown,
+      })),
+    ).toEqual([
+      {
+        shortLabel: "2h 15m",
+        valueText: "67%",
+        label: "Claude Session 67% used · resets in 2h 15m",
+        hasCountdown: true,
+      },
+      {
+        shortLabel: "3d 8h 0m",
+        valueText: "21%",
+        label: "Claude Weekly 21% used · resets in 3d 8h 0m",
+        hasCountdown: true,
+      },
+    ]);
+    expect(summary(now + 60_000).map((window) => window.shortLabel)).toEqual([
+      "2h 14m",
+      "3d 7h 59m",
+    ]);
+    expect(summary(now, "remaining").map((window) => window.valueText)).toEqual(["33%", "79%"]);
+    expect(summary(now + 135 * 60_000)[0]!.label).toBe("Claude Session 67% used · Pending reset");
+  });
+
+  it("retains the cycle label for invalid reset times", () => {
+    const entry = report({
+      sourceId: "claude",
+      sourceLabel: "Claude",
+      windows: [
+        { id: "session", label: "Session", shortLabel: "5h", usedPct: 67, resetsAt: "invalid" },
+      ],
+    });
+    expect(windows([entry], preferences(null))[0]!.shortLabel).toBe("5h");
+  });
+
   it("defaults to source-wide pins collected from each account", () => {
     const work = report({
       sourceId: "claude",
@@ -211,6 +278,7 @@ describe("resolvePinnedUsage", () => {
           key: "claude:default/five-hour",
           label: "Claude Session 31% used",
           shortLabel: "5h",
+          hasCountdown: false,
           compactLabel: "5h",
           valueText: "31%",
           meter: { percent: 31, tone: "default" },
@@ -219,6 +287,7 @@ describe("resolvePinnedUsage", () => {
           key: "claude:default/weekly",
           label: "Claude Weekly 80% used",
           shortLabel: "wk",
+          hasCountdown: false,
           compactLabel: "wk",
           valueText: "80%",
           meter: { percent: 80, tone: "warning" },
@@ -526,6 +595,7 @@ describe("pinned balances", () => {
             label: "Claude Session 31% used",
             shortLabel: "5h",
             compactLabel: "5h",
+            hasCountdown: false,
             valueText: "31%",
             meter: { percent: 31, tone: "default" },
           },
@@ -534,6 +604,7 @@ describe("pinned balances", () => {
             label: "Claude Extra usage $14.00 / $50.00",
             shortLabel: "extra",
             compactLabel: "",
+            hasCountdown: false,
             valueText: "$14/$50",
             meter: null,
           },
@@ -549,6 +620,7 @@ describe("pinned balances", () => {
             label: "Codex Credits 420 left",
             shortLabel: "cr",
             compactLabel: "",
+            hasCountdown: false,
             valueText: "420",
             meter: null,
           },

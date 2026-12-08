@@ -17,8 +17,13 @@ import { requestTimelineReplacement } from "@/timeline/timeline-replacement";
 import { type ViewedTimelineOwner } from "@/timeline/viewed-timeline-sync";
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { parseServerInfoStatusPayload } from "@getpaseo/protocol/messages";
-import type { AgentAttentionNotificationPayload } from "@getpaseo/protocol/agent-attention-notification";
+import { shouldDeliverNotification } from "@getpaseo/protocol/notification-preferences";
+import type {
+  NotificationPermissionRequest,
+  AgentAttentionNotificationPayload,
+} from "@getpaseo/protocol/agent-attention-notification";
 import {
+  resolveAgentAttentionNotification,
   deliverAgentAttentionOsNotification,
   deliverPluginOsNotification,
   deliverTerminalAttentionOsNotification,
@@ -29,6 +34,7 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AgentPermissionResponse } from "@getpaseo/protocol/agent-types";
 import { useHostFeature } from "@/runtime/host-features";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { createPermissionNotifications } from "@/runtime/permission-notifications";
 import { useVoiceAudioEngineOptional, useVoiceRuntimeOptional } from "@/contexts/voice-context";
 import type { AudioPlaybackSource } from "@/audio";
 import {
@@ -37,7 +43,7 @@ import {
   useSessionStore,
 } from "@/stores/session-store";
 import { sendOsNotification } from "@/utils/os-notifications";
-import { getIsAppVisible } from "@/utils/app-visibility";
+import { getIsAppActivelyVisible, getIsAppVisible } from "@/utils/app-visibility";
 import {
   getInitKey,
   getInitDeferred,
@@ -165,6 +171,9 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   );
   const _sessionStateTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const attentionNotifiedRef = useRef<Map<string, number>>(new Map());
+  const permissionNotificationsRef = useRef<ReturnType<
+    typeof createPermissionNotifications
+  > | null>(null);
   const appStateRef = useRef(AppState.currentState);
   const viewedTimelineSyncRef = useRef<ViewedTimelineOwner | null>(null);
   const audioOutputBuffersRef = useRef<Map<string, BufferedAudioChunk[]>>(new Map());
@@ -196,6 +205,79 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     [client, queryClient, serverId],
   );
 
+  useEffect(() => {
+    const notifications = createPermissionNotifications({
+      getState: (agentId) => {
+        const session = useSessionStore.getState().sessions[serverId];
+        const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
+        if (!session || !agent) return null;
+        const requests: NotificationPermissionRequest[] = [];
+        for (const pending of session.pendingPermissions.values()) {
+          if (pending.agentId === agentId) requests.push(pending.request);
+        }
+        const turnId =
+          agent.turn.phase === "open" ? (agent.turn.turnId ?? agent.turn.startedAt) : null;
+        return {
+          scope: JSON.stringify([
+            agent.persistence?.sessionId ?? agent.runtimeInfo?.sessionId,
+            turnId,
+            agent.lastUserMessageAt,
+          ]),
+          focused:
+            getIsAppActivelyVisible(appStateRef.current) && session.focusedAgentId === agentId,
+          requests,
+        };
+      },
+      schedule: (callback, delayMs) => {
+        const timer = setTimeout(callback, delayMs);
+        return () => clearTimeout(timer);
+      },
+      send: ({ agentId, request, workspaceId }) => {
+        if (
+          !shouldDeliverNotification(getCurrentNotificationPreferences(queryClient), {
+            kind: "agent",
+            reason: "permission",
+          })
+        )
+          return Promise.resolve(false);
+        const session = useSessionStore.getState().sessions[serverId];
+        const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
+        const notification = resolveAgentAttentionNotification({
+          reason: "permission",
+          serverId,
+          workspaceId: agent?.workspaceId ?? workspaceId,
+          agentId,
+          assistantMessage: null,
+          permissionRequest: request,
+        });
+        return notification ? sendOsNotification(notification) : Promise.resolve(false);
+      },
+      onError: (error) => console.warn("[Session] Failed to send permission notification", error),
+    });
+    permissionNotificationsRef.current = notifications;
+    const unsubscribe = useSessionStore.subscribe((state, previous) => {
+      const session = state.sessions[serverId];
+      const before = previous.sessions[serverId];
+      if (
+        session?.agents === before?.agents &&
+        session?.agentDetails === before?.agentDetails &&
+        session?.pendingPermissions === before?.pendingPermissions
+      ) {
+        return;
+      }
+      notifications.reconcile();
+    });
+    return () => {
+      unsubscribe();
+      notifications.dispose();
+      permissionNotificationsRef.current = null;
+    };
+  }, [queryClient, serverId]);
+
+  useEffect(() => {
+    permissionNotificationsRef.current?.setConnected(isConnected);
+  }, [isConnected, serverId]);
+
   const notifyAgentAttention = useCallback(
     (params: {
       agentId: string;
@@ -203,6 +285,13 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       timestamp: string;
       notification?: AgentAttentionNotificationPayload;
     }) => {
+      if (params.reason === "permission") {
+        permissionNotificationsRef.current?.notify(
+          params.agentId,
+          params.notification?.data.workspaceId,
+        );
+        return;
+      }
       deliverAgentAttentionOsNotification({
         serverId,
         params,
@@ -458,6 +547,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     const unsubPermissionResolved = onFeed("agent_permission_resolved", (message) => {
       if (message.type !== "agent_permission_resolved") return;
       const { requestId, agentId } = message.payload;
+      permissionNotificationsRef.current?.resolve(agentId, requestId);
 
       setPendingPermissions(serverId, (prev) => {
         const next = new Map(prev);

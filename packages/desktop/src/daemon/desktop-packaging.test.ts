@@ -37,31 +37,33 @@ function writeExecutable(filePath: string, contents: string): void {
 function createFakeMacBundle(options: {
   includePluginHelper: boolean;
   includeGenericHelper?: boolean;
+  productName?: string;
 }): {
   root: string;
   shimPath: string;
 } {
   const root = mkdtempSync(join(tmpdir(), "paseo-cli-shim-test-"));
-  const appPath = join(root, "Paseo.app");
+  const productName = options.productName ?? "Paseo";
+  const appPath = join(root, `${productName}.app`);
   const contentsPath = join(appPath, "Contents");
   const resourcesPath = join(contentsPath, "Resources");
   const shimPath = join(resourcesPath, "bin", "paseo");
-  const mainPath = join(contentsPath, "MacOS", "Paseo");
+  const mainPath = join(contentsPath, "MacOS", productName);
   const genericHelperPath = join(
     contentsPath,
     "Frameworks",
-    "Paseo Helper.app",
+    `${productName} Helper.app`,
     "Contents",
     "MacOS",
-    "Paseo Helper",
+    `${productName} Helper`,
   );
   const pluginHelperPath = join(
     contentsPath,
     "Frameworks",
-    "Paseo Helper (Plugin).app",
+    `${productName} Helper (Plugin).app`,
     "Contents",
     "MacOS",
-    "Paseo Helper (Plugin)",
+    `${productName} Helper (Plugin)`,
   );
 
   mkdirSync(dirname(shimPath), { recursive: true });
@@ -173,28 +175,32 @@ describe("desktop packaging", () => {
     }
   });
 
-  it("launches the packaged macOS CLI through Helper (Plugin) instead of the main app or generic Helper", () => {
-    if (process.platform === "win32") return;
+  it.each(["Paseo", "Paseo Review"])(
+    "launches the packaged %s CLI through Helper (Plugin) instead of the main app or generic Helper",
+    (productName) => {
+      if (process.platform === "win32") return;
 
-    const bundle = createFakeMacBundle({
-      includePluginHelper: true,
-      includeGenericHelper: true,
-    });
-    try {
-      const result = spawnSync(bundle.shimPath, ["--version"], { encoding: "utf8" });
+      const bundle = createFakeMacBundle({
+        includePluginHelper: true,
+        includeGenericHelper: true,
+        productName,
+      });
+      try {
+        const result = spawnSync(bundle.shimPath, ["--version"], { encoding: "utf8" });
 
-      expect(result.status).toBe(0);
-      expect(result.stdout).toContain(`plugin-helper env=1/production cli=${bundle.shimPath}`);
-      expect(result.stdout).toContain("node-entrypoint-runner.js");
-      expect(result.stdout).toContain("node-script");
-      expect(result.stdout).toContain("@getpaseo/cli/dist/index.js");
-      expect(result.stdout).toContain("--version");
-      expect(result.stdout).not.toContain("main-executable");
-      expect(result.stdout).not.toContain("generic-helper-executable");
-    } finally {
-      rmSync(bundle.root, { recursive: true, force: true });
-    }
-  });
+        expect(result.status).toBe(0);
+        expect(result.stdout).toContain(`plugin-helper env=1/production cli=${bundle.shimPath}`);
+        expect(result.stdout).toContain("node-entrypoint-runner.js");
+        expect(result.stdout).toContain("node-script");
+        expect(result.stdout).toContain("@getpaseo/cli/dist/index.js");
+        expect(result.stdout).toContain("--version");
+        expect(result.stdout).not.toContain("main-executable");
+        expect(result.stdout).not.toContain("generic-helper-executable");
+      } finally {
+        rmSync(bundle.root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("fails packaged macOS CLI startup when Helper (Plugin) is missing", () => {
     if (process.platform === "win32") return;

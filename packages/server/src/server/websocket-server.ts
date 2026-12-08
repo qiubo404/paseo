@@ -1703,11 +1703,9 @@ export class VoiceAssistantWebSocketServer {
     waitForDrain = false,
   ): Promise<void> {
     const transport = this.frameSocket(ws);
-    const admittedBytes = transport.isWriting
-      ? bytes
-      : Math.min(bytes, ws.maxFrameBytes ?? 32 * 1024 * 1024);
-    if (!this.ensureOutboundCapacity(ws, admittedBytes))
-      return Promise.reject(new Error("Source is closed"));
+    // FrameTransport bounds the logical queue. Physical capacity is checked
+    // for each emitted chunk, not for an entire message waiting behind a write.
+    if (!this.ensureOutboundCapacity(ws, 0)) return Promise.reject(new Error("Source is closed"));
     return transport.send(frame, { waitForDrain, byteLength: bytes });
   }
 
@@ -1770,13 +1768,7 @@ export class VoiceAssistantWebSocketServer {
 
   private ensureOutboundCapacity(ws: WebSocketLike, frameBytes: number): boolean {
     if (ws.readyState !== 1) return false;
-    if (
-      physicalSocketHasCapacity(
-        { bufferedAmount: this.socketBufferedAmount(ws) ?? undefined },
-        frameBytes,
-      )
-    )
-      return true;
+    if (physicalSocketHasCapacity(ws, frameBytes)) return true;
 
     this.closeAtOutboundHighWater(ws);
     return false;

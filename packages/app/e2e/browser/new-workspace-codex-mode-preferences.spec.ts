@@ -112,7 +112,7 @@ async function expectThinkingOptionsFit(page: Page): Promise<void> {
 test.describe("New workspace Codex mode preferences", () => {
   test.describe.configure({ timeout: 240_000 });
 
-  test("keeps Full Access as the global Codex mode after the workspace draft auto-submit handoff", async ({
+  test("remembers a permission change across reload and failed startup", async ({
     page,
     startup,
   }) => {
@@ -137,22 +137,52 @@ test.describe("New workspace Codex mode preferences", () => {
         page.getByRole("button", { name: "Select agent mode (Full access)" }),
       ).toBeVisible();
 
-      await submitNewWorkspacePrompt(page, "Keep Codex full access selected globally.");
+      await page.reload();
+      await expect(
+        page.getByRole("button", { name: "Select agent mode (Full access)" }),
+      ).toBeVisible();
+      await submitNewWorkspacePrompt(page, "Keep this project permission choice before creation.");
       const createAgentRequest = await createAgentRecorder.waitForRequest();
 
       await expect(page).toHaveURL(/\/workspace\//);
       await expect(
-        page.getByText("Keep Codex full access selected globally.", { exact: true }).first(),
+        page
+          .getByText("Keep this project permission choice before creation.", {
+            exact: true,
+          })
+          .first(),
       ).toBeVisible();
       expect(createAgentRequest.config).toMatchObject({
         provider: "codex",
         modeId: "full-access",
       });
-      await expect
-        .poll(() => readCodexModePreference(page), { timeout: 10_000 })
-        .toBe("full-access");
+      await expect.poll(() => readCodexModePreference(page), { timeout: 10_000 }).toBe("auto");
+      expect(
+        await page.evaluate(
+          (key) =>
+            JSON.parse(localStorage.getItem("@paseo:project-workspace-defaults") ?? "{}")[key] ??
+            null,
+          seeded.projectKey,
+        ),
+      ).toMatchObject({
+        preferences: {
+          providerPreferences: { codex: { mode: "full-access" } },
+        },
+      });
       await startup.fail();
       await expect(page.getByText(/Creation startup failed for test/).first()).toBeVisible();
+      expect(
+        await page.evaluate(
+          (key) =>
+            JSON.parse(localStorage.getItem("@paseo:project-workspace-defaults") ?? "{}")[key] ??
+            null,
+          seeded.projectKey,
+        ),
+      ).toMatchObject({
+        preferences: {
+          providerPreferences: { codex: { mode: "full-access" } },
+        },
+      });
     } finally {
       await seeded.cleanup();
     }

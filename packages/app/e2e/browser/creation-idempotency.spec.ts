@@ -142,9 +142,25 @@ for (const scenario of [
     await creation.expectStartupFailure();
     await expect(page.getByTestId("app-toast")).toHaveCount(0);
     await creation.expectOneCreatedWorkspace();
+    expect(
+      await page.evaluate(() =>
+        JSON.parse(localStorage.getItem("@paseo:project-workspace-defaults") ?? "{}"),
+      ),
+    ).toEqual({});
     await scenario.prepare(creation);
     await creation.submitPrompt("Retry this workspace and agent together.");
     await creation.expectAgentCount(1);
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          Object.values(
+            JSON.parse(localStorage.getItem("@paseo:project-workspace-defaults") ?? "{}"),
+          ),
+        ),
+      )
+      .toEqual([
+        expect.objectContaining({ preferences: expect.objectContaining({ provider: "mock" }) }),
+      ]);
   });
 
   test(`an edited prompt after failed agent initialization starts the agent in its workspace${scenario.suffix}`, async ({

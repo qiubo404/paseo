@@ -138,6 +138,7 @@ const THINKING_OPTIONS: AgentSelectOption[] = [
 ];
 
 const CLAUDE_MODES: AgentMode[] = [
+  { id: "bypassPermissions", label: "Bypass" },
   { id: "plan", label: "Plan Mode" },
   { id: "default", label: "Always Ask" },
   { id: "acceptEdits", label: "Accept File Edits" },
@@ -202,7 +203,10 @@ describe("Command Center agent-control contributions", () => {
     const contributions = buildAgentControlContributions({
       ...makeSource({
         models: { providers: [provider({ id: "claude", label: "Claude" })] },
-        optionControls: { controls: [toggleControl("plan_mode")], options: { plan_mode: true } },
+        optionControls: {
+          controls: [toggleControl("plan_mode")],
+          options: { plan_mode: true },
+        },
       }),
       modes: undefined,
     });
@@ -223,7 +227,11 @@ describe("Command Center agent-control contributions", () => {
           providers: [
             provider({ id: "claude", label: "Claude" }),
             provider({ id: "codex", label: "Codex" }),
-            provider({ id: "unavailable", label: "Unavailable", state: "error" }),
+            provider({
+              id: "unavailable",
+              label: "Unavailable",
+              state: "error",
+            }),
             {
               id: "empty",
               label: "Empty",
@@ -325,7 +333,7 @@ describe("Command Center agent-control contributions", () => {
     expect(singleOption.filter((contribution) => contribution.group === "thinking")).toEqual([]);
   });
 
-  it("formats access modes, excludes planning modes, and marks the current mode", () => {
+  it("offers Plan and Bypass in order with neither selected for a hidden Claude mode", () => {
     const selections: string[] = [];
     const contributions = buildAgentControlContributions(
       makeSource({
@@ -348,17 +356,22 @@ describe("Command Center agent-control contributions", () => {
         selected: selected(contribution),
       })),
     ).toEqual([
-      { id: "modes:default", path: ["Mode", "Always ask"], selected: true },
-      { id: "modes:acceptEdits", path: ["Mode", "Accept file edits"], selected: false },
+      { id: "modes:plan", path: ["Mode", "Plan mode"], selected: false },
+      {
+        id: "modes:bypassPermissions",
+        path: ["Mode", "Bypass"],
+        selected: false,
+      },
     ]);
     contributions[1].run?.();
-    expect(selections).toEqual(["acceptEdits"]);
+    expect(selections).toEqual(["bypassPermissions"]);
   });
 
   it("toggles mode-based Plan through the plan mode and provider default", () => {
     const selections: string[] = [];
     const contributions = buildAgentControlContributions(
       makeSource({
+        provider: "opencode",
         modes: {
           options: CLAUDE_MODES,
           selectedId: "plan",
@@ -387,6 +400,7 @@ describe("Command Center agent-control contributions", () => {
     const selections: string[] = [];
     const contributions = buildAgentControlContributions(
       makeSource({
+        provider: "opencode",
         modes: {
           options: [
             { id: "research", label: "Research", colorTier: "planning" },
@@ -458,6 +472,7 @@ describe("Command Center agent-control contributions", () => {
   it("centralizes group ordering between built-in result sections", () => {
     const contributions = buildAgentControlContributions(
       makeSource({
+        provider: "opencode",
         models: {
           providers: [provider({ id: "claude", label: "Claude" })],
           selectedProvider: "claude",

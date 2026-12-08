@@ -3,6 +3,7 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { DensityIcon } from "@/components/ui/density-icon";
 import type { AgentOptionControl, ProviderOptions } from "@getpaseo/protocol/agent-types";
+import { SPEED_FEATURE_ID } from "@/agent-controls/policy";
 import { getAgentFeatureIcon, ThinkingIcon } from "@/agent-controls/icons";
 import {
   getControlTooltip,
@@ -37,11 +38,12 @@ function getFeatureHighlight(
 }
 
 function toFeatureItem(
+  provider: string,
   control: AgentOptionControl,
   optionControls: ComposerOptionControls,
   surface: ComposerControlSurface,
   t: TFunction,
-): ComposerControlItem {
+): ComposerControlItem | null {
   const { options, onSetOption } = optionControls;
   const base = {
     id: `feature-${control.key}`,
@@ -61,6 +63,25 @@ function toFeatureItem(
         (surface === "toolbar" ? `${control.label}: ${stateLabel}` : control.label),
       value: enabled,
       onChange: (value) => onSetOption(control.key, value),
+    };
+  }
+  if (provider === "codex" && control.key === SPEED_FEATURE_ID) {
+    const current = readSelectOption(control, options);
+    const normal = control.choices.find((choice) => choice.value === "default");
+    const fast = control.choices.find(
+      (choice) =>
+        choice.label.toLowerCase() === "fast" || ["fast", "priority"].includes(choice.value),
+    );
+    if (!normal || (!fast && current === normal.value)) return null;
+    const next = current === normal.value && fast ? fast : normal;
+    const label = control.choices.find((choice) => choice.value === current)?.label ?? current;
+    return {
+      ...base,
+      type: "action",
+      title: `${control.label}: ${label}`,
+      tooltip: `${control.label}: ${label} → ${next.label}`,
+      highlight: fast && current === fast.value ? "yellow" : undefined,
+      onPress: () => onSetOption(control.key, next.value),
     };
   }
   const iconOnly = control.desktopTrigger === "icon";
@@ -115,11 +136,13 @@ export function useEffortCycleShortcut(thinking: ThinkingControl | null, disable
 
 /** The thinking select and the option controls, as the data `ComposerControl` draws. */
 export function useAgentControlItems({
+  provider,
   surface,
   presentation,
   thinking,
   optionControls,
 }: {
+  provider: string;
   surface: ComposerControlSurface;
   presentation: ComposerControlPresentation;
   thinking: ThinkingControl | null;
@@ -134,11 +157,11 @@ export function useAgentControlItems({
   const features = useMemo(
     () =>
       optionControls
-        ? optionControls.controls.map((control) =>
-            toFeatureItem(control, optionControls, surface, t),
-          )
+        ? optionControls.controls
+            .map((control) => toFeatureItem(provider, control, optionControls, surface, t))
+            .filter((item) => item !== null)
         : [],
-    [optionControls, surface, t],
+    [provider, optionControls, surface, t],
   );
   return { thinking: thinkingItem, features };
 }

@@ -3,6 +3,7 @@ import { i18n } from "@/i18n/i18next";
 import { formatTimeOfDay, localCalendarDaysBetween } from "@/utils/time";
 import type { UsageDisplayAs } from "./preferences";
 import type { UsageBalanceUnit, UsageReportEntry } from "./types";
+import { usageCopy } from "./copy";
 
 const providerUsageLabels = {
   session: { label: "Session", key: "providerUsage.labels.session" },
@@ -56,39 +57,32 @@ export function formatDisplayPct(
     : t("providerUsage.values.remaining", { amount: percentage });
 }
 
+/** Shared reset countdown; a passed timestamp cannot tell us when the next cycle starts. */
+export function formatResetCountdown(
+  iso: string | null | undefined,
+  now: number = Date.now(),
+): string | null {
+  if (!iso) return null;
+  const remainingMs = Date.parse(iso) - now;
+  if (!Number.isFinite(remainingMs)) return null;
+  if (remainingMs <= 0) return usageCopy.pendingReset;
+  const minutes = Math.floor(remainingMs / 60_000);
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  if (days > 0) return `${days}d ${hours % 24}h ${minutes % 60}m`;
+  if (hours > 0) return `${hours}h ${minutes % 60}m`;
+  return minutes > 0 ? `${minutes}m` : "<1m";
+}
+
 type DurationUnit = "minutes" | "hours" | "days";
 interface DurationPart {
   unit: DurationUnit;
   count: number;
 }
-/** Two units, floored, so a countdown keeps moving: "2d 23h", "4h 59m", "37m". */
-type RelativeDuration = { kind: "now" } | { kind: "remaining"; parts: DurationPart[] };
-
 const MINUTE_MS = 60_000;
-const HOUR_MS = 60 * MINUTE_MS;
-const DAY_MS = 24 * HOUR_MS;
 
 function formatCount(value: number): string {
   return new Intl.NumberFormat(i18n.resolvedLanguage).format(value);
-}
-
-function relativeDuration(iso: string, now: number): RelativeDuration | null {
-  const diffMs = new Date(iso).getTime() - now;
-  if (!Number.isFinite(diffMs)) return null;
-  if (diffMs <= 0) return { kind: "now" };
-  const days = Math.floor(diffMs / DAY_MS);
-  const hours = Math.floor((diffMs % DAY_MS) / HOUR_MS);
-  const minutes = Math.floor((diffMs % HOUR_MS) / MINUTE_MS);
-  if (days === 1 && hours === 0) return remaining({ unit: "hours", count: 24 });
-  if (days > 0) return remaining({ unit: "days", count: days }, { unit: "hours", count: hours });
-  if (hours > 0)
-    return remaining({ unit: "hours", count: hours }, { unit: "minutes", count: minutes });
-  return remaining({ unit: "minutes", count: minutes });
-}
-
-/** The major unit, plus the minor one unless it is zero. */
-function remaining(major: DurationPart, minor?: DurationPart): RelativeDuration {
-  return { kind: "remaining", parts: minor && minor.count > 0 ? [major, minor] : [major] };
 }
 
 function formatDurationPart(part: DurationPart, t: TFunction): string {
@@ -98,14 +92,6 @@ function formatDurationPart(part: DurationPart, t: TFunction): string {
   });
 }
 
-function formatRelativeDuration(
-  duration: Extract<RelativeDuration, { kind: "remaining" }>,
-  t: TFunction,
-): string {
-  const [first, second] = duration.parts.map((part) => formatDurationPart(part, t));
-  return second ? t("providerUsage.duration.pair", { first, second }) : first;
-}
-
 export function formatResetLabel(
   iso: string | null | undefined,
   retained = false,
@@ -113,18 +99,39 @@ export function formatResetLabel(
   t: TFunction = i18n.t,
 ): string | null {
   if (!iso) return null;
-  const rel = relativeDuration(iso, now);
-  if (!rel) return null;
-  if (rel.kind === "now" && retained) return t("providerUsage.timing.resetTimePassed");
-  if (rel.kind === "now") return t("providerUsage.timing.resettingNow");
-  return t("providerUsage.timing.resetsIn", { duration: formatRelativeDuration(rel, t) });
+  const remainingMs = Date.parse(iso) - now;
+  if (!Number.isFinite(remainingMs)) return null;
+  if (remainingMs <= 0)
+    return retained
+      ? t("providerUsage.timing.resetTimePassed")
+      : t("providerUsage.timing.resettingNow");
+  return t("providerUsage.timing.resetsIn", { duration: formatRemainingDuration(remainingMs, t) });
+}
+
+function formatRemainingDuration(remainingMs: number, t: TFunction): string {
+  const minutes = Math.floor(remainingMs / MINUTE_MS);
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  const dayLabel = formatDurationPart({ unit: "days", count: days }, t);
+  const hourLabel = formatDurationPart({ unit: "hours", count: hours % 24 }, t);
+  const minuteLabel = formatDurationPart({ unit: "minutes", count: minutes % 60 }, t);
+  const separator = /^(zh|ja|ko)(-|$)/.test(i18n.resolvedLanguage ?? "") ? "" : " ";
+  let duration: string;
+  if (days > 0) duration = [dayLabel, hourLabel].join(separator);
+  else if (hours > 0) duration = [hourLabel, minuteLabel].join(separator);
+  else
+    duration =
+      minutes > 0 ? minuteLabel : `<${formatDurationPart({ unit: "minutes", count: 1 }, t)}`;
+  return duration;
 }
 
 /** How long until a failed report is retried; nothing once that time has come. */
 export function formatRetryLabel(iso: string, now: number, t: TFunction = i18n.t): string | null {
-  const rel = relativeDuration(iso, now);
-  if (rel?.kind !== "remaining") return null;
-  return t("providerUsage.timing.retryingIn", { duration: formatRelativeDuration(rel, t) });
+  const remainingMs = Date.parse(iso) - now;
+  if (!Number.isFinite(remainingMs) || remainingMs <= 0) return null;
+  return t("providerUsage.timing.retryingIn", {
+    duration: formatRemainingDuration(remainingMs, t),
+  });
 }
 
 /** Muted inline notice shown after an explicit Refresh hits a transient deferred cooldown. */
@@ -133,9 +140,11 @@ export function formatDeferredRetryLabel(
   now: number,
   t: TFunction = i18n.t,
 ): string | null {
-  const rel = relativeDuration(iso, now);
-  if (rel?.kind !== "remaining") return null;
-  return t("providerUsage.timing.deferredRetry", { duration: formatRelativeDuration(rel, t) });
+  const remainingMs = Date.parse(iso) - now;
+  if (!Number.isFinite(remainingMs) || remainingMs <= 0) return null;
+  return t("providerUsage.timing.deferredRetry", {
+    duration: formatRemainingDuration(remainingMs, t),
+  });
 }
 
 /**

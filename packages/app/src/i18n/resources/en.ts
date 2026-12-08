@@ -203,6 +203,20 @@ export const en = {
       loadFailed: "Couldn't load the queue",
       retry: "Retry",
     },
+    imageReview: {
+      saveToChat: "Save to chat",
+      preparing: "Preparing image review…",
+      prepareFailed: "Could not prepare image review: {{reason}}",
+      saveFailed: "Could not save review: {{reason}}",
+      unsaved: "This review has unsaved changes.",
+      discard: "Discard",
+      continueEditing: "Keep editing",
+      commentNumber: "Comment {{number}}",
+      comment: "Add a comment",
+      hint: "Click the image to add a comment. Drag to pan; scroll to zoom.",
+      delete: "Delete",
+      done: "Done",
+    },
     attachments: {
       addImage: "Add image",
       pasteImage: "Paste image",
@@ -353,6 +367,14 @@ export const en = {
     },
   },
   message: {
+    imageCopy: "Copy image",
+    imageCopying: "Copying image...",
+    imageCopied: "Image copied",
+    imageCopyFailed: "Unable to copy image: {{reason}}",
+    imageAddToChat: "Add to chat input",
+    imageAddingToChat: "Adding image...",
+    imageAddFailed: "Unable to add image: {{reason}}",
+    imageAddInvalid: "Image data is unavailable",
     diagram: {
       diagram: "Diagram",
       zoomIn: "Zoom in",
@@ -1325,6 +1347,8 @@ export const en = {
       terminalUnavailable: "Terminal is no longer available",
       projectUnavailable: "Project is no longer available",
     },
+    usageHost: "Sidebar usage host",
+    refreshUsage: "Refresh current chat usage",
     statusGroupAccessibility: "{{label}} group",
     heartbeatCount_one: "{{count}} heartbeat",
     heartbeatCount_other: "{{count}} heartbeats",
@@ -1539,6 +1563,23 @@ export const en = {
     },
   },
   newWorkspace: {
+    defaults: {
+      modelsLoadFailed:
+        "Could not load host models: {{reason}}. Reselect the host or refresh to retry.",
+      noModels:
+        "No models are available on this host. Check provider configuration or choose another host.",
+      loading: "Loading workspace configuration…",
+      loadFailed: "Could not load project configuration: {{reason}}",
+      saveFailed: "Workspace created, but its project configuration could not be saved: {{reason}}",
+      hostUnavailable: "Host {{value}} is unavailable. Reconnect or choose a host.",
+      projectUnavailable: "Choose the corresponding project on the selected host, or switch hosts.",
+      isolationUnavailable:
+        "The saved workspace isolation is unavailable. Choose an isolation mode.",
+      providerUnavailable: "Provider {{value}} is unavailable on this host. Choose a model.",
+      modelUnavailable: "Model {{value}} is unavailable on this host. Choose a model.",
+      modeUnavailable: "Permission mode {{value}} is unavailable. Choose a permission mode.",
+      thinkingUnavailable: "Thinking level {{value}} is unavailable. Choose a thinking level.",
+    },
     title: "New workspace",
     create: "Create",
     isolation: {
@@ -1692,7 +1733,10 @@ export const en = {
       loadFailed: "Unable to load desktop daemon status.",
     },
     updates: {
+      notificationOnly:
+        "Paseo Review only reports official releases. Merge the official changes and rebuild to update this custom app.",
       status: {
+        officialReleaseAvailable: "Official release {{version}} is available.",
         checking: "Checking for app updates...",
         installing: "Installing app update...",
         downloadingVersionProgress: "Downloading {{version}}... {{percent}}%",
@@ -1724,6 +1768,7 @@ export const en = {
       installError: "Unable to install the desktop app update.",
       callout: {
         downloadingTitle: "Downloading update",
+        officialReleaseTitle: "New official release",
         installingTitle: "Installing update",
         failedTitle: "Update failed",
         availableTitle: "Update available",
@@ -3963,6 +4008,9 @@ export const en = {
       metadata: {
         title: "Metadata generation",
         info: "Project-specific instructions injected into the AI prompts Paseo uses to generate metadata - use them to enforce your team's conventions like branch naming, commit style, or PR format",
+        titleRules: "Title rules",
+        titleRulesPlaceholder:
+          "Use app abbreviation | task summary, for example: tpsc | Fix image export. Leave blank to use the default.",
         branchName: "Branch names",
         branchNamePlaceholder: "Prefix branches with feat/ or fix/, mb/ for personal branches",
         commitMessage: "Commit messages",

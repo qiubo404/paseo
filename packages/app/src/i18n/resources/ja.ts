@@ -206,6 +206,14 @@ export const ja: TranslationResources = {
       loadFailed: "キューを読み込めませんでした",
       retry: "再試行",
     },
+    imageReview: {
+      ...en.composer.imageReview,
+      commentNumber: "コメント {{number}}",
+      comment: "コメントを追加",
+      hint: "画像をクリックしてコメントを追加。ドラッグで移動、スクロールで拡大縮小。",
+      delete: "削除",
+      done: "完了",
+    },
     attachments: {
       addImage: "画像を追加",
       pasteImage: "画像を貼り付け",
@@ -359,6 +367,14 @@ export const ja: TranslationResources = {
     },
   },
   message: {
+    imageCopy: "画像をコピー",
+    imageCopying: "画像をコピー中...",
+    imageCopied: "画像をコピーしました",
+    imageCopyFailed: "画像をコピーできません：{{reason}}",
+    imageAddToChat: "チャット入力欄に追加",
+    imageAddingToChat: "画像を追加中...",
+    imageAddFailed: "画像を追加できません：{{reason}}",
+    imageAddInvalid: "画像データを利用できません",
     diagram: {
       diagram: "図",
       zoomIn: "拡大",
@@ -1327,6 +1343,8 @@ export const ja: TranslationResources = {
       terminalUnavailable: "このターミナルは利用できなくなりました",
       projectUnavailable: "このプロジェクトは利用できなくなりました",
     },
+    usageHost: "サイドバーの使用状況ホスト",
+    refreshUsage: "現在のチャットの使用量を更新",
     statusGroupAccessibility: "{{label}} グループ",
     heartbeatCount_one: "ハートビート {{count}} 件",
     heartbeatCount_other: "ハートビート {{count}} 件",
@@ -1541,6 +1559,24 @@ export const ja: TranslationResources = {
     },
   },
   newWorkspace: {
+    defaults: {
+      modelsLoadFailed:
+        "Could not load host models: {{reason}}. Reselect the host or refresh to retry.",
+      noModels:
+        "No models are available on this host. Check provider configuration or choose another host.",
+      loading: "Loading workspace configuration…",
+      loadFailed: "Could not load project configuration: {{reason}}",
+      saveFailed: "Workspace created, but its project configuration could not be saved: {{reason}}",
+      hostUnavailable: "Host {{value}} is unavailable. Reconnect or choose a host.",
+      projectUnavailable:
+        "This project is unavailable on the selected host. Choose a host for this project.",
+      isolationUnavailable:
+        "The saved workspace isolation is unavailable. Choose an isolation mode.",
+      providerUnavailable: "Provider {{value}} is unavailable on this host. Choose a model.",
+      modelUnavailable: "Model {{value}} is unavailable on this host. Choose a model.",
+      modeUnavailable: "Permission mode {{value}} is unavailable. Choose a permission mode.",
+      thinkingUnavailable: "Thinking level {{value}} is unavailable. Choose a thinking level.",
+    },
     title: "新しいワークスペース",
     create: "作成",
     isolation: {
@@ -1678,7 +1714,10 @@ export const ja: TranslationResources = {
       loadFailed: "デスクトップデーモンのステータスを読み込めません。",
     },
     updates: {
+      notificationOnly:
+        "Paseo Review は公式リリースの通知のみを行います。公式の変更をマージし、カスタムアプリを再ビルドして更新してください。",
       status: {
+        officialReleaseAvailable: "公式バージョン {{version}} が公開されました。",
         checking: "アプリの更新を確認中...",
         installing: "アプリの更新をインストール中...",
         downloadingVersionProgress: "{{version}} をダウンロード中... {{percent}}%",
@@ -1711,6 +1750,7 @@ export const ja: TranslationResources = {
       installError: "デスクトップアプリの更新をインストールできません。",
       callout: {
         downloadingTitle: "更新をダウンロード中",
+        officialReleaseTitle: "新しい公式リリース",
         installingTitle: "更新をインストール中",
         failedTitle: "更新に失敗しました",
         availableTitle: "更新が利用可能",
@@ -3835,6 +3875,9 @@ export const ja: TranslationResources = {
       metadata: {
         title: "メタデータ生成",
         info: "Paseoがメタデータ生成に使うAIプロンプトへ追加する、プロジェクト固有の指示です。ブランチ名、コミット形式、PR形式など、チームの規約を反映するために使います。",
+        titleRules: "タイトルのルール",
+        titleRulesPlaceholder:
+          "「アプリ略称 | タスクの要約」を使用します。例：tpsc | 画像出力を修正。空欄の場合は既定のルールを使用します。",
         branchName: "ブランチ名",
         branchNamePlaceholder: "ブランチ名は feat/ または fix/ で始め、個人ブランチは mb/ にする",
         commitMessage: "コミットメッセージ",

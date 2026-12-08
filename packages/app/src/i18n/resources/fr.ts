@@ -207,6 +207,14 @@ export const fr: TranslationResources = {
       loadFailed: "Impossible de charger la file",
       retry: "Réessayer",
     },
+    imageReview: {
+      ...en.composer.imageReview,
+      commentNumber: "Commentaire {{number}}",
+      comment: "Ajouter un commentaire",
+      hint: "Cliquez pour commenter. Faites glisser pour déplacer et défiler pour zoomer.",
+      delete: "Supprimer",
+      done: "Terminé",
+    },
     attachments: {
       addImage: "Ajouter une image",
       pasteImage: "Coller une image",
@@ -359,6 +367,14 @@ export const fr: TranslationResources = {
     },
   },
   message: {
+    imageCopy: "Copier l’image",
+    imageCopying: "Copie de l’image...",
+    imageCopied: "Image copiée",
+    imageCopyFailed: "Impossible de copier l’image : {{reason}}",
+    imageAddToChat: "Ajouter au champ de discussion",
+    imageAddingToChat: "Ajout de l’image...",
+    imageAddFailed: "Impossible d’ajouter l’image : {{reason}}",
+    imageAddInvalid: "Les données de l’image sont indisponibles",
     diagram: {
       diagram: "Diagramme",
       zoomIn: "Zoomer",
@@ -1343,6 +1359,8 @@ export const fr: TranslationResources = {
       terminalUnavailable: "Ce terminal n’est plus disponible",
       projectUnavailable: "Ce projet n’est plus disponible",
     },
+    usageHost: "Hôte d’utilisation de la barre latérale",
+    refreshUsage: "Actualiser l’utilisation du chat actuel",
     statusGroupAccessibility: "Groupe {{label}}",
     heartbeatCount_one: "{{count}} battement périodique",
     heartbeatCount_other: "{{count}} battements périodiques",
@@ -1557,6 +1575,24 @@ export const fr: TranslationResources = {
     },
   },
   newWorkspace: {
+    defaults: {
+      modelsLoadFailed:
+        "Could not load host models: {{reason}}. Reselect the host or refresh to retry.",
+      noModels:
+        "No models are available on this host. Check provider configuration or choose another host.",
+      loading: "Loading workspace configuration…",
+      loadFailed: "Could not load project configuration: {{reason}}",
+      saveFailed: "Workspace created, but its project configuration could not be saved: {{reason}}",
+      hostUnavailable: "Host {{value}} is unavailable. Reconnect or choose a host.",
+      projectUnavailable:
+        "This project is unavailable on the selected host. Choose a host for this project.",
+      isolationUnavailable:
+        "The saved workspace isolation is unavailable. Choose an isolation mode.",
+      providerUnavailable: "Provider {{value}} is unavailable on this host. Choose a model.",
+      modelUnavailable: "Model {{value}} is unavailable on this host. Choose a model.",
+      modeUnavailable: "Permission mode {{value}} is unavailable. Choose a permission mode.",
+      thinkingUnavailable: "Thinking level {{value}} is unavailable. Choose a thinking level.",
+    },
     title: "Nouvel espace de travail",
     create: "Créer",
     isolation: {
@@ -1694,7 +1730,10 @@ export const fr: TranslationResources = {
       loadFailed: "Impossible de charger le statut du daemon de l’application de bureau.",
     },
     updates: {
+      notificationOnly:
+        "Paseo Review signale uniquement les versions officielles. Fusionnez les changements officiels et recompilez cette application personnalisée.",
       status: {
+        officialReleaseAvailable: "La version officielle {{version}} est disponible.",
         checking: "Recherche de mises à jour de l’application…",
         installing: "Installation de la mise à jour de l’application…",
         downloadingVersionProgress: "Téléchargement de {{version}}… {{percent}} %",
@@ -1730,6 +1769,7 @@ export const fr: TranslationResources = {
       installError: "Impossible d’installer la mise à jour de l’application de bureau.",
       callout: {
         downloadingTitle: "Téléchargement de la mise à jour",
+        officialReleaseTitle: "Nouvelle version officielle",
         installingTitle: "Installation de la mise à jour",
         failedTitle: "Échec de la mise à jour",
         availableTitle: "Mise à jour disponible",
@@ -3883,6 +3923,9 @@ export const fr: TranslationResources = {
       metadata: {
         title: "Génération des métadonnées",
         info: "Instructions propres au projet, injectées dans les prompts IA que Paseo utilise pour générer les métadonnées : servez-vous-en pour imposer les conventions de votre équipe (nommage des branches, style de commit, format des PR).",
+        titleRules: "Règles du titre",
+        titleRulesPlaceholder:
+          "Utilisez abréviation de l’application | résumé de la tâche. Exemple : tpsc | Corriger l’export d’images. Laissez vide pour utiliser la règle par défaut.",
         branchName: "Noms de branches",
         branchNamePlaceholder:
           "Préfixez les branches par feat/ ou fix/, et par mb/ pour les branches personnelles",

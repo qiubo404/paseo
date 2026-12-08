@@ -3,10 +3,14 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RetainedPanelActivity } from "./retained-panel";
+import type { ImageReviewBinding, ImageReviewComment } from "@/attachments/image-review";
 import type { AttachmentMetadata } from "@/attachments/types";
 import type { AttachmentPreviewUrl } from "@/attachments/use-attachment-preview-url";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { AttachmentLightbox, type ImageLightboxSource } from "./attachment-lightbox";
+
+vi.mock("expo-crypto", () => ({ randomUUID: () => crypto.randomUUID() }));
 
 const { theme, imageMetadata, useAttachmentPreviewUrlMock } = vi.hoisted(() => {
   const hoistedTheme = {
@@ -51,11 +55,95 @@ const assistantImageSource: ImageLightboxSource = {
   uri: "blob:assistant-image",
 };
 
+vi.mock("@/components/ui/context-menu", () => {
+  const Container = ({ children }: React.PropsWithChildren) =>
+    React.createElement("div", null, children);
+  return {
+    ContextMenu: Container,
+    ContextMenuTrigger: ({
+      children,
+      onPress,
+      testID,
+    }: React.PropsWithChildren<{ onPress(event: React.MouseEvent): void; testID: string }>) => (
+      <button type="button" data-testid={testID} onClick={onPress}>
+        {children}
+      </button>
+    ),
+    ContextMenuContent: Container,
+    ContextMenuItem: ({
+      children,
+      onSelect,
+      testID,
+    }: React.PropsWithChildren<{ onSelect(): void; testID: string }>) => (
+      <button type="button" data-testid={testID} onClick={onSelect}>
+        {children}
+      </button>
+    ),
+  };
+});
+
+vi.mock("@/components/ui/text-input", () => ({
+  EditingTextInput: React.forwardRef(
+    (
+      {
+        initialValue,
+        onChangeText,
+        testID,
+        editable,
+      }: {
+        initialValue: string;
+        onChangeText(text: string): void;
+        testID: string;
+        editable: boolean;
+      },
+      ref,
+    ) => {
+      const element = React.useRef<HTMLTextAreaElement>(null);
+      React.useImperativeHandle(ref, () => ({
+        getText: () => element.current?.value ?? "",
+        getNativeRef: () => element.current,
+      }));
+      const change = React.useCallback(
+        (event: React.FormEvent<HTMLTextAreaElement>) => onChangeText(event.currentTarget.value),
+        [onChangeText],
+      );
+      return (
+        <textarea
+          ref={element}
+          defaultValue={initialValue}
+          data-testid={testID}
+          disabled={!editable}
+          onInput={change}
+        />
+      );
+    },
+  ),
+}));
+
+vi.mock("@/components/ui/button", () => ({
+  Button: ({
+    children,
+    onPress,
+    testID,
+    disabled,
+  }: {
+    children: React.ReactNode;
+    onPress(): void;
+    testID?: string;
+    disabled?: boolean;
+  }) =>
+    React.createElement(
+      "button",
+      { type: "button", onClick: onPress, "data-testid": testID, disabled },
+      children,
+    ),
+}));
+
 vi.mock("react-native-unistyles", () => ({
   StyleSheet: {
     create: (factory: unknown) => (typeof factory === "function" ? factory(theme) : factory),
   },
-  useUnistyles: () => ({ theme }),
+  useUnistyles: () => ({ theme, rt: { breakpoint: "md" } }),
 }));
 
 vi.mock("@/constants/platform", () => ({
@@ -67,6 +155,12 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string) =>
       ({
+        "composer.imageReview.saveToChat": "Save to chat",
+        "composer.imageReview.done": "Done",
+        "composer.imageReview.unsaved": "Unsaved review",
+        "composer.imageReview.discard": "Discard",
+        "composer.imageReview.continueEditing": "Keep editing",
+        "common.actions.close": "Close",
         "message.attachments.closeImage": "Close image",
         "message.attachments.dismissImage": "Dismiss image",
         "message.attachments.imageLoadFailed": "Couldn't load image",
@@ -94,6 +188,10 @@ vi.mock("@/components/zoomable-viewport/image", () => ({
       onPress: () => void;
       testID?: string;
     }>;
+    const press = React.useCallback(
+      () => (props.onContentPress as (point: { x: number; y: number }) => void)({ x: 0.3, y: 0.4 }),
+      [props],
+    );
     return React.createElement(
       "div",
       {
@@ -114,6 +212,17 @@ vi.mock("@/components/zoomable-viewport/image", () => ({
           action.label,
         ),
       ),
+      props.onContentPress ? (
+        <button type="button" data-testid="add-review-note" onClick={press}>
+          Add note
+        </button>
+      ) : null,
+      props.renderOverlay
+        ? (props.renderOverlay as (layout: unknown) => React.ReactNode)({
+            viewport: { width: 800, height: 600 },
+            content: { x: 0, y: 0, width: 600, height: 500 },
+          })
+        : null,
     );
   },
 }));
@@ -142,6 +251,7 @@ beforeEach(() => {
   vi.stubGlobal("window", dom.window);
   vi.stubGlobal("document", dom.window.document);
   vi.stubGlobal("HTMLElement", dom.window.HTMLElement);
+  vi.stubGlobal("HTMLTextAreaElement", dom.window.HTMLTextAreaElement);
   vi.stubGlobal("Node", dom.window.Node);
   vi.stubGlobal("navigator", dom.window.navigator);
 
@@ -251,5 +361,134 @@ describe("AttachmentLightbox", () => {
     });
 
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+function ReviewHarness({
+  onSave,
+  onClose,
+  initial = [],
+}: {
+  onSave?: ImageReviewBinding["onSave"];
+  onClose(): void;
+  initial?: ImageReviewComment[];
+}) {
+  const [comments, setComments] = React.useState(initial);
+  const binding = React.useMemo(
+    () => ({ comments, onChange: setComments, initialComments: initial, onSave }),
+    [comments, initial, onSave],
+  );
+  return <AttachmentLightbox source={assistantImageSource} onClose={onClose} review={binding} />;
+}
+function addNote(text = "Move this button") {
+  click(queryByTestId("add-review-note")!);
+  const input = queryByTestId("image-review-comment") as HTMLTextAreaElement;
+  act(() => {
+    input.value = text;
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+}
+
+describe("explicit chat image review", () => {
+  it("hides a pending note on a chat switch and restores it on return", () => {
+    const close = vi.fn();
+    const save = vi.fn().mockResolvedValue(undefined);
+    const panel = (active: boolean) => (
+      <RetainedPanelActivity active={active}>
+        <ReviewHarness onSave={save} onClose={close} />
+      </RetainedPanelActivity>
+    );
+    render(panel(true));
+    addNote("Keep this note");
+    render(panel(false));
+    expect(queryByTestId("image-review-comment")).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    render(panel(true));
+    expect((queryByTestId("image-review-comment") as HTMLTextAreaElement).value).toBe(
+      "Keep this note",
+    );
+  });
+
+  it("blocks duplicate saves and dismissal until persistence finishes", async () => {
+    const pending = Promise.withResolvers<void>();
+    const save = vi.fn(() => pending.promise);
+    const close = vi.fn();
+    render(<ReviewHarness onSave={save} onClose={close} />);
+    addNote();
+    click(queryByTestId("image-review-done")!);
+    click(queryByTestId("image-review-done")!);
+    click(queryByTestId("attachment-lightbox-backdrop")!);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+    await act(async () => pending.resolve());
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+  it("saves the final unfinished comment once, only after Save to chat", async () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    const close = vi.fn();
+    render(<ReviewHarness onSave={save} onClose={close} />);
+    addNote();
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => click(queryByTestId("image-review-done")!));
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0][0]).toEqual([
+      { id: expect.any(String), text: "Move this button", x: 0.3, y: 0.4 },
+    ]);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+  it("asks before discarding and lets the user keep editing", () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    const close = vi.fn();
+    render(<ReviewHarness onSave={save} onClose={close} />);
+    addNote();
+    click(queryByTestId("attachment-lightbox-backdrop")!);
+    expect(document.body.textContent).toContain("Unsaved review");
+    const keep = Array.from(document.querySelectorAll("button")).find(
+      (entry) => entry.textContent === "Keep editing",
+    );
+    click(keep!);
+    expect(document.body.textContent).not.toContain("Unsaved review");
+    click(queryByTestId("attachment-lightbox-backdrop")!);
+    const discard = Array.from(document.querySelectorAll("button")).find(
+      (entry) => entry.textContent === "Discard",
+    );
+    click(discard!);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(save).not.toHaveBeenCalled();
+  });
+  it("keeps comments and an actionable error after a failed save", async () => {
+    const save = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Disk unavailable"))
+      .mockResolvedValue(undefined);
+    const close = vi.fn();
+    render(<ReviewHarness onSave={save} onClose={close} />);
+    addNote();
+    await act(async () => click(queryByTestId("image-review-done")!));
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    expect(queryByTestId("image-review-pin-1")).not.toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    await act(async () => click(queryByTestId("image-review-done")!));
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+  it("saves deletion of the last existing comment and allows unchanged reviews to close", async () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    const close = vi.fn();
+    const initial = [{ id: "old", x: 0.2, y: 0.3, text: "Old comment" }];
+    render(<ReviewHarness initial={initial} onSave={save} onClose={close} />);
+    click(queryByTestId("image-review-delete")!);
+    await act(async () => click(queryByTestId("image-review-done")!));
+    expect(save).toHaveBeenCalledWith([]);
+    render(<ReviewHarness key="unchanged" initial={initial} onSave={save} onClose={close} />);
+    click(queryByTestId("attachment-lightbox-backdrop")!);
+    expect(close).toHaveBeenCalledTimes(2);
+  });
+  it("preserves ordinary composer review editing without an explicit submit callback", () => {
+    const close = vi.fn();
+    render(<ReviewHarness onClose={close} />);
+    addNote();
+    click(queryByTestId("image-review-done")!);
+    expect(close).toHaveBeenCalledTimes(1);
   });
 });

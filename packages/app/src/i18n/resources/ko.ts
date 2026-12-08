@@ -205,6 +205,14 @@ export const ko: TranslationResources = {
       loadFailed: "대기열을 불러올 수 없습니다",
       retry: "다시 시도",
     },
+    imageReview: {
+      ...en.composer.imageReview,
+      commentNumber: "댓글 {{number}}",
+      comment: "댓글 추가",
+      hint: "이미지를 클릭하여 댓글을 추가하세요. 드래그로 이동하고 스크롤로 확대하세요.",
+      delete: "삭제",
+      done: "완료",
+    },
     attachments: {
       addImage: "이미지 추가",
       pasteImage: "이미지 붙여넣기",
@@ -355,6 +363,14 @@ export const ko: TranslationResources = {
     },
   },
   message: {
+    imageCopy: "이미지 복사",
+    imageCopying: "이미지 복사 중...",
+    imageCopied: "이미지가 복사되었습니다",
+    imageCopyFailed: "이미지를 복사할 수 없습니다: {{reason}}",
+    imageAddToChat: "채팅 입력창에 추가",
+    imageAddingToChat: "이미지 추가 중...",
+    imageAddFailed: "이미지를 추가할 수 없습니다: {{reason}}",
+    imageAddInvalid: "이미지 데이터를 사용할 수 없습니다",
     diagram: {
       diagram: "다이어그램",
       zoomIn: "확대",
@@ -1321,6 +1337,8 @@ export const ko: TranslationResources = {
       terminalUnavailable: "터미널을 더 이상 사용할 수 없습니다",
       projectUnavailable: "프로젝트를 더 이상 사용할 수 없습니다",
     },
+    usageHost: "사이드바 사용량 호스트",
+    refreshUsage: "현재 채팅 사용량 새로고침",
     statusGroupAccessibility: "{{label}} 그룹",
     heartbeatCount_one: "하트비트 {{count}}개",
     heartbeatCount_other: "하트비트 {{count}}개",
@@ -1535,6 +1553,24 @@ export const ko: TranslationResources = {
     },
   },
   newWorkspace: {
+    defaults: {
+      modelsLoadFailed:
+        "Could not load host models: {{reason}}. Reselect the host or refresh to retry.",
+      noModels:
+        "No models are available on this host. Check provider configuration or choose another host.",
+      loading: "Loading workspace configuration…",
+      loadFailed: "Could not load project configuration: {{reason}}",
+      saveFailed: "Workspace created, but its project configuration could not be saved: {{reason}}",
+      hostUnavailable: "Host {{value}} is unavailable. Reconnect or choose a host.",
+      projectUnavailable:
+        "This project is unavailable on the selected host. Choose a host for this project.",
+      isolationUnavailable:
+        "The saved workspace isolation is unavailable. Choose an isolation mode.",
+      providerUnavailable: "Provider {{value}} is unavailable on this host. Choose a model.",
+      modelUnavailable: "Model {{value}} is unavailable on this host. Choose a model.",
+      modeUnavailable: "Permission mode {{value}} is unavailable. Choose a permission mode.",
+      thinkingUnavailable: "Thinking level {{value}} is unavailable. Choose a thinking level.",
+    },
     title: "새 워크스페이스",
     create: "생성",
     isolation: {
@@ -1687,7 +1723,10 @@ export const ko: TranslationResources = {
       loadFailed: "데스크톱 데몬 상태를 불러올 수 없습니다.",
     },
     updates: {
+      notificationOnly:
+        "Paseo Review는 공식 릴리스만 알립니다. 공식 변경 사항을 병합하고 사용자 지정 앱을 다시 빌드하여 업데이트하세요.",
       status: {
+        officialReleaseAvailable: "공식 버전 {{version}}이 출시되었습니다.",
         checking: "앱 업데이트 확인 중...",
         installing: "앱 업데이트 설치 중...",
         downloadingVersionProgress: "{{version}} 다운로드 중... {{percent}}%",
@@ -1719,6 +1758,7 @@ export const ko: TranslationResources = {
       installError: "데스크톱 앱 업데이트를 설치할 수 없습니다.",
       callout: {
         downloadingTitle: "업데이트 다운로드 중",
+        officialReleaseTitle: "새 공식 릴리스",
         installingTitle: "업데이트 설치 중",
         failedTitle: "업데이트 실패",
         availableTitle: "업데이트 사용 가능",
@@ -3884,6 +3924,9 @@ export const ko: TranslationResources = {
       metadata: {
         title: "메타데이터 생성",
         info: "Paseo가 메타데이터를 생성하는 데 사용하는 AI 프롬프트에 주입되는 프로젝트별 지침 - 브랜치 이름, 커밋 스타일, PR 형식 같은 팀 규칙을 적용하는 데 사용하세요",
+        titleRules: "제목 규칙",
+        titleRulesPlaceholder:
+          "앱 약칭 | 작업 요약 형식을 사용합니다. 예: tpsc | 이미지 내보내기 수정. 비워 두면 기본 규칙을 사용합니다.",
         branchName: "브랜치 이름",
         branchNamePlaceholder:
           "브랜치에 feat/ 또는 fix/를 접두사로, 개인 브랜치에는 mb/를 붙이세요",

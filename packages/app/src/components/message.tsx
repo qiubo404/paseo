@@ -7,7 +7,7 @@ import type { AttachmentMetadata } from "@/attachments/types";
 import { useDaemonUploadedImage } from "@/attachments/use-daemon-uploaded-image";
 import { AssistantForkMenu, type AssistantForkTarget } from "@/components/assistant-fork-menu";
 import { TurnMetricsButton } from "@/components/turn-metrics";
-import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
+import { ChatImageLightbox, type ChatImageTarget } from "@/components/chat-image-lightbox";
 import {
   AttachmentFrame,
   AttachmentLabel,
@@ -97,6 +97,7 @@ import {
 } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { capAssistantMessageForRender, getUtf8ByteLength } from "./assistant-message-render-limit";
+import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { getTurnDurationLabel } from "./assistant-turn-footer-label";
 import { getCompactionMarkerLabel } from "./message-compaction-label";
 import { PlanCard } from "./plan-card";
@@ -467,11 +468,15 @@ export const UserMessage = memo(function UserMessage({
   const revealsWithoutHover = useRevealsWithoutHover();
   const { t } = useTranslation();
   const [isHovered, setIsHovered] = useState(false);
-  const [lightboxMetadata, setLightboxMetadata] = useState<AttachmentMetadata | null>(null);
-  const handleLightboxClose = useCallback(() => setLightboxMetadata(null), []);
-  const lightboxSource = useMemo<ImageLightboxSource | null>(
-    () => (lightboxMetadata ? { type: "attachment", metadata: lightboxMetadata } : null),
-    [lightboxMetadata],
+  const [lightboxTarget, setLightboxTarget] = useState<ChatImageTarget | null>(null);
+  const handleLightboxClose = useCallback(() => setLightboxTarget(null), []);
+  const handleImageOpen = useCallback(
+    (metadata: AttachmentMetadata) =>
+      setLightboxTarget({
+        source: { type: "attachment", metadata },
+        draftKey: serverId && agentId ? buildDraftStoreKey({ serverId, agentId }) : undefined,
+      }),
+    [serverId, agentId],
   );
   const resolvedDisableOuterSpacing = useDisableOuterSpacing(disableOuterSpacing);
   const hasText = message.trim().length > 0;
@@ -547,7 +552,7 @@ export const UserMessage = memo(function UserMessage({
                     image={image}
                     client={client}
                     serverId={serverId}
-                    onOpen={setLightboxMetadata}
+                    onOpen={handleImageOpen}
                     accessibilityLabel={t("composer.attachments.openImage")}
                   />
                 ))}
@@ -607,7 +612,7 @@ export const UserMessage = memo(function UserMessage({
           </View>
         ) : null}
       </View>
-      <AttachmentLightbox source={lightboxSource} onClose={handleLightboxClose} />
+      <ChatImageLightbox target={lightboxTarget} onClose={handleLightboxClose} />
     </View>
   );
 });
@@ -825,6 +830,7 @@ export const LiveElapsed = memo(function LiveElapsed({
 });
 
 interface AssistantMessageProps {
+  agentId?: string;
   renderFullContent?: boolean;
   occurrenceKey: string;
   message: string;
@@ -1091,6 +1097,7 @@ const expandableBadgeStylesheet = StyleSheet.create((theme) => ({
 }));
 
 export const AssistantMessage = memo(function AssistantMessage({
+  agentId,
   renderFullContent = false,
   occurrenceKey,
   message,
@@ -1147,6 +1154,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       onLayout={measureMessage}
     >
       <MarkdownRenderer
+        imageDraftKey={serverId && agentId ? buildDraftStoreKey({ serverId, agentId }) : undefined}
         text={revealedMessage}
         agentCommands
         streaming={phase !== "complete" || revealedMessage.length < renderedMessage.text.length}

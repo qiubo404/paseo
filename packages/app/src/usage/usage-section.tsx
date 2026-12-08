@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useCallback, useMemo, useState } from "react";
 import { Text, View } from "react-native";
@@ -6,10 +7,14 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { settingsStyles } from "@/styles/settings";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
+import { useDaemonConfig } from "@/hooks/use-daemon-config";
+import { daemonConfigQueryKey } from "@/data/daemon-config";
+import { usageCopy } from "./copy";
 import type { UsageDisplay } from "./display";
 import { useUsageSetting } from "./setting";
 import { UsageControls } from "./controls";
 import { UsageList } from "./list";
+import { enabledHostUsageReports } from "./model";
 import type { UsageView } from "./types";
 
 export function UsageSection({
@@ -70,15 +75,13 @@ export function UsageBody({
   onRefresh: () => void;
   onOpenSources?: () => void;
 }) {
+  const { config, isLoading: configLoading } = useDaemonConfig(serverId);
+  const queryClient = useQueryClient();
+  const retryConfig = useCallback(() => {
+    void queryClient.refetchQueries({ queryKey: daemonConfigQueryKey(serverId) });
+  }, [queryClient, serverId]);
   const { t } = useTranslation();
   const setting = useUsageSetting(serverId);
-  const visibleReports = useMemo(
-    () =>
-      view.kind === "ready"
-        ? display.arrange(view.reports).filter((entry) => display.isCardOn(entry))
-        : [],
-    [display, view],
-  );
   if (view.kind === "off")
     return (
       <View>
@@ -110,8 +113,26 @@ export function UsageBody({
     );
   }
 
+  // Do not flash disabled sources while the host's settings are still arriving.
+  if (!config) {
+    if (configLoading) return <UsageMessage text={usageCopy.loading} />;
+    return (
+      <Alert
+        size="sm"
+        variant="error"
+        title={usageCopy.errorTitle}
+        description={usageCopy.settingsUnavailable}
+      >
+        <Button variant="outline" size="sm" onPress={retryConfig}>
+          {usageCopy.retry}
+        </Button>
+      </Alert>
+    );
+  }
+  const reports = enabledHostUsageReports(view.reports, config.providers);
+  const visibleReports = display.arrange(reports).filter((entry) => display.isCardOn(entry));
   let content: React.ReactNode;
-  if (view.reports.length === 0) {
+  if (reports.length === 0) {
     content = <UsageMessage text={t("providerUsage.empty")} />;
   } else if (visibleReports.length === 0) {
     content = (

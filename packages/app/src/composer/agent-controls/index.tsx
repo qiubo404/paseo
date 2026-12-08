@@ -38,6 +38,7 @@ import {
 } from "@/composer/agent-mutations";
 import { resolveProviderDefinition } from "@/utils/provider-definitions";
 import { mergeProviderPreferences, useFormPreferences } from "@/hooks/use-form-preferences";
+import { selectableComposerModes } from "@/agent-controls/policy";
 import {
   AgentModeControl,
   useAgentModeCycleShortcut,
@@ -505,7 +506,7 @@ function ControlledAgentControls({
   const { fontScale } = useWindowDimensions();
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
   const [openSelector, setOpenSelector] = useState<string | null>(null);
-  useAgentModeCycleShortcut(modeControl);
+
   // A compact composer always folds its controls into the model sheet; the width budget only
   // decides whether the model keeps its label.
   const minimumDensity: ComposerControlDensity = isCompact ? "compact" : "full";
@@ -643,11 +644,14 @@ function ControlledAgentControls({
   );
   const effortKeys = useEffortCycleShortcut(thinking, disabled);
   const items = useAgentControlItems({
+    provider,
     surface: presentation.foldControls ? "sheet" : "toolbar",
     presentation,
     thinking,
     optionControls,
   });
+
+  useAgentModeCycleShortcut(modeControl, items.features);
 
   const handleToolbarOpenChange = useCallback(
     (id: string | null) => {
@@ -992,7 +996,18 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
   } = props;
 
   const sheetControls = useMemo<AgentSheetControls>(
-    () => ({ thinkingItems, featureItems, modeControl: modeControl ?? null }),
+    () => ({
+      thinkingItems,
+      featureItems,
+      modeControl: modeControl
+        ? {
+            ...modeControl,
+            modeOptions: [
+              ...selectableComposerModes(modeControl.provider, modeControl.modeOptions),
+            ],
+          }
+        : null,
+    }),
     [featureItems, modeControl, thinkingItems],
   );
   const pluginItems = useMemo(

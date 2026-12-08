@@ -11,7 +11,7 @@ import { Shortcut } from "@/components/ui/shortcut";
 import { formatAgentModeLabel } from "@/agent-controls/labels";
 import { getAgentControlHintKey } from "@/composer/agent-controls/utils";
 import { useShortcutKeys } from "@/keyboard";
-import { resolveNextAgentModeId } from "@/composer/agent-controls/mode";
+import { resolveAgentModeShortcut } from "@/composer/agent-controls/mode";
 import { useComposerKeyboardActions, useComposerKeyboardScope } from "@/composer/keyboard-scope";
 import { useComposerControlLayout } from "@/composer/agent-controls/layout-context";
 import { AgentControlTrigger } from "@/composer/agent-controls/control";
@@ -23,6 +23,8 @@ import { resolveProviderDefinition } from "@/utils/provider-definitions";
 import { useToast } from "@/contexts/toast-context";
 import { toErrorMessage } from "@/utils/error-messages";
 import { showProviderNoticeToast } from "@/utils/provider-notice-toast";
+import type { ComposerControlItem } from "./composer-control";
+import { PLAN_MODE_FEATURE_ID, selectableComposerModes } from "@/agent-controls/policy";
 import type { AgentMode } from "@getpaseo/protocol/agent-types";
 import type { AgentProviderDefinition } from "@getpaseo/protocol/provider-manifest";
 import { getAgentModeIcon, getAgentModeOptionIcon } from "@/agent-controls/icons";
@@ -83,7 +85,10 @@ export function AgentModeControl({
   disabled = false,
   surface = "toolbar",
   onClose,
-}: AgentModeControlValue & { surface?: "toolbar" | "sheet"; onClose?: () => void }) {
+}: AgentModeControlValue & {
+  surface?: "toolbar" | "sheet";
+  onClose?: () => void;
+}) {
   const { presentation } = useComposerControlLayout();
   const { t } = useTranslation();
   const { isActiveComposer } = useComposerKeyboardScope();
@@ -102,9 +107,17 @@ export function AgentModeControl({
   const selectedModeLabel = selectedMode ? formatAgentModeLabel(selectedMode) : "";
 
   const allOptions = useMemo<ComboboxOption[]>(
-    () => modeOptions.map((m) => ({ id: m.id, label: formatAgentModeLabel(m) })),
-    [modeOptions],
+    () =>
+      selectableComposerModes(provider, modeOptions).map((m) => ({
+        id: m.id,
+        label: formatAgentModeLabel(m),
+      })),
+    [provider, modeOptions],
   );
+  const toggleTarget =
+    allOptions.length === 2
+      ? allOptions.find((option) => option.id !== selectedMode?.id)
+      : undefined;
   const options = useMemo<ComboboxOption[]>(() => {
     const q = normalizeSearchQuery(searchQuery);
     if (!q) return allOptions;
@@ -124,7 +137,13 @@ export function AgentModeControl({
     [onClose],
   );
 
-  const handlePress = useCallback(() => handleOpenChange(!open), [handleOpenChange, open]);
+  const handlePress = useCallback(() => {
+    if (toggleTarget) {
+      onSelectMode(toggleTarget.id);
+      return;
+    }
+    handleOpenChange(!open);
+  }, [toggleTarget, onSelectMode, handleOpenChange, open]);
   const handleSelect = useCallback(
     (id: string) => {
       onSelectMode(id);
@@ -177,7 +196,7 @@ export function AgentModeControl({
             label={t("agentControls.mode.title")}
             value={selectedModeLabel}
             showToolbarLabel={presentation.showModeLabel}
-            showCaret={surface === "toolbar" && presentation.showCarets}
+            showCaret={!toggleTarget && surface === "toolbar" && presentation.showCarets}
             open={open}
             disabled={disabled}
             onPress={handlePress}
@@ -190,7 +209,9 @@ export function AgentModeControl({
         <TooltipContent side="top" align="center" offset={8}>
           <View style={styles.tooltipRow}>
             <Text style={styles.tooltipText}>{t(getAgentControlHintKey("mode"))}</Text>
-            {isActiveComposer && cycleShortcutKeys ? <Shortcut chord={cycleShortcutKeys} /> : null}
+            {isActiveComposer && provider !== "codex" && cycleShortcutKeys ? (
+              <Shortcut chord={cycleShortcutKeys} />
+            ) : null}
           </View>
         </TooltipContent>
       </Tooltip>
@@ -217,20 +238,36 @@ const EMPTY_MODES: AgentMode[] = [];
  * whatever the layout: a compact composer folds Mode into its settings drawer, and a phone or
  * narrow window can still have a keyboard.
  */
-export function useAgentModeCycleShortcut(modeControl: AgentModeControlValue | null | undefined) {
+export function useAgentModeCycleShortcut(
+  modeControl: AgentModeControlValue | null | undefined,
+  featureItems: readonly ComposerControlItem[] = [],
+) {
+  const plan = featureItems.find(
+    (item) => item.id === `feature-${PLAN_MODE_FEATURE_ID}` && item.type === "toggle",
+  );
   const modeOptions = modeControl?.modeOptions ?? EMPTY_MODES;
-  const enabled = modeControl != null && !modeControl.disabled && modeOptions.length > 1;
+  const enabled =
+    modeControl != null &&
+    !modeControl.disabled &&
+    (modeOptions.length > 1 || plan?.type === "toggle");
 
   useComposerKeyboardActions(
     "paseo/message-input.mode-cycle",
     () => {
       if (!modeControl) return { handled: false };
-      const nextModeId = resolveNextAgentModeId({
+      const next = resolveAgentModeShortcut({
+        provider: modeControl.provider,
+        planMode: plan?.type === "toggle" ? plan.value : undefined,
         modeOptions,
         selectedMode: modeControl.selectedModeId,
       });
-      if (!nextModeId) return { handled: false };
-      modeControl.onSelectMode(nextModeId);
+      if (!next) return { handled: false };
+      if (next.type === "feature") {
+        if (plan?.type !== "toggle") return { handled: false };
+        void plan.onChange(next.value);
+      } else {
+        modeControl.onSelectMode(next.modeId);
+      }
     },
     { enabled },
   );
@@ -263,7 +300,9 @@ export function useLiveAgentModeControl(
   const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
   const { updatePreferences } = useFormPreferences();
   const toast = useToast();
-  const { entries: snapshotEntries } = useProvidersSnapshot(serverId, { cwd: slice?.cwd });
+  const { entries: snapshotEntries } = useProvidersSnapshot(serverId, {
+    cwd: slice?.cwd,
+  });
 
   const providerDefinitions = useMemo<AgentProviderDefinition[]>(() => {
     if (!slice?.provider) return [];

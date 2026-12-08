@@ -12,6 +12,8 @@ import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { createNameId } from "mnemonic-id";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useFocusEffect } from "expo-router/react-navigation";
+import { registerNewWorkspacePromptTarget } from "@/new-workspace-launch/prompt-target";
 import { Composer } from "@/composer";
 import { ComposerDock } from "@/composer/dock";
 import { useComposerEditingSession, useComposerFullscreen } from "@/composer/editing-session";
@@ -21,6 +23,7 @@ import {
   splitComposerAttachmentsForSubmit,
 } from "@/composer/attachments/submit";
 import { TitlebarDragRegion } from "@/components/desktop/titlebar-drag-region";
+import { Button } from "@/components/ui/button";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
@@ -61,7 +64,15 @@ import {
   type PendingWorkspaceDraftSetup,
 } from "@/stores/workspace-draft-submission-store";
 import { useActionHandler, useActionScope } from "@/actions";
-import { useFormPreferences } from "@/hooks/use-form-preferences";
+import { ScopedFormPreferencesProvider, useFormPreferences } from "@/hooks/use-form-preferences";
+import { useProjectWorkspaceDefaults } from "@/hooks/use-project-workspace-defaults";
+import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
+import { mergeCreateAgentSelectionPreferences } from "@/create-agent-preferences/preferences";
+import {
+  resolveProjectDefaultsScope,
+  getProjectHostPreferences,
+  type ProjectWorkspaceDefaultsMap,
+} from "@/create-agent-preferences/project-defaults";
 import type { CreateAgentInitialValues } from "@/hooks/use-agent-form-state";
 import { toErrorMessage } from "@/utils/error-messages";
 import {
@@ -139,6 +150,7 @@ import {
   handOffDraftMetadata,
 } from "./new-workspace/background-handoff";
 import { useNewWorkspaceScreenPresence } from "./new-workspace/screen-presence";
+import { resolveWorkspaceDefaultsIssue } from "./new-workspace/defaults-readiness";
 
 function useIsNewWorkspaceDraftHandoffActive(input: {
   draftId: string | undefined;
@@ -192,6 +204,8 @@ interface NewWorkspaceScreenProps {
   projectId?: string;
   displayName?: string;
   draftId?: string;
+  initialLaunchTarget?: LaunchTarget;
+  preferRouteHost?: boolean;
 }
 
 // A terminal launch sends argv, not a message: there is nothing to attach and
@@ -216,10 +230,10 @@ interface WorkspaceIsolationState {
   workingDirectory: string | null;
   canCreateWorktree: boolean;
   showRefPicker: boolean;
+  showIsolationPicker: boolean;
 }
 
-// Preserve the user's worktree choice while route metadata is provisional. Once
-// the authoritative placement arrives, unsupported projects fall back to local.
+// Keep the requested isolation visible; readiness explains an unavailable choice.
 function useWorkspaceIsolation(input: {
   setup: NewWorkspaceSetup;
   supportsMultiplicity: boolean;
@@ -251,6 +265,7 @@ function useWorkspaceIsolation(input: {
     workingDirectory: existingWorktreePath ?? input.projectDirectory,
     canCreateWorktree,
     showRefPicker: !supportsMultiplicity || isWorktree,
+    showIsolationPicker: supportsMultiplicity && (canCreateWorktree || isolation === "worktree"),
   };
 }
 
@@ -406,6 +421,9 @@ async function createMultiplicityWorkspace(input: {
 }
 
 interface CreateChatAgentInput {
+  onCreated?: (
+    config: NonNullable<CreateWorkspaceRequestOptions["agent"]>["config"],
+  ) => Promise<void>;
   payload: MessagePayload;
   composerState: ReturnType<typeof useAgentInputDraft>["composerState"];
   forkDraftSetup?: PendingWorkspaceDraftSetup | null;
@@ -590,6 +608,7 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
       },
     });
     if (!agent) throw new Error("Workspace creation returned no agent");
+    await input.onCreated?.(initialAgent.config);
     return agent;
   };
   // A retry after a failed agent start belongs to the ready workspace's draft, not to this creation.
@@ -736,6 +755,9 @@ function submitWorkspaceDraft(input: SubmitDraftInput): SubmitOutcome {
 }
 
 function useNewWorkspaceHostSelector(input: {
+  manualContextKey: string;
+  rememberedServerId?: string;
+  selectionScopeKey?: string;
   initialServerId: string;
   allServerIds: string[];
   projects: HostProjectListItem[];
@@ -743,9 +765,10 @@ function useNewWorkspaceHostSelector(input: {
   hostConnectionStatusByServerId: ReadonlyMap<string, HostRuntimeConnectionStatus>;
   workspaceMultiplicityByServerId: ReadonlyMap<string, boolean>;
 }) {
-  const routeServerId = input.initialServerId.trim();
+  const routeServerId = JSON.stringify([input.initialServerId.trim(), input.selectionScopeKey]);
   const defaultServerId = useMemo(
     () =>
+      input.rememberedServerId ??
       resolveNewWorkspaceInitialServerId({
         allServerIds: input.allServerIds,
         routeServerId: input.initialServerId,
@@ -756,6 +779,7 @@ function useNewWorkspaceHostSelector(input: {
       }),
     [
       input.allServerIds,
+      input.rememberedServerId,
       input.hostConnectionStatusByServerId,
       input.initialServerId,
       input.lastActiveProject,
@@ -775,7 +799,7 @@ function useNewWorkspaceHostSelector(input: {
 
   useEffect(() => {
     setAutomaticSelection((current) => {
-      const nextServerId =
+      const automaticNextServerId =
         current.routeServerId === routeServerId
           ? resolveNewWorkspaceAutomaticServerId({
               allServerIds: input.allServerIds,
@@ -788,6 +812,7 @@ function useNewWorkspaceHostSelector(input: {
               nextServerId: defaultServerId,
             })
           : defaultServerId;
+      const nextServerId = input.rememberedServerId ?? automaticNextServerId;
 
       if (current.routeServerId === routeServerId && current.serverId === nextServerId) {
         return current;
@@ -798,6 +823,7 @@ function useNewWorkspaceHostSelector(input: {
   }, [
     defaultServerId,
     input.allServerIds,
+    input.rememberedServerId,
     input.hostConnectionStatusByServerId,
     input.initialServerId,
     input.lastActiveProject,
@@ -808,21 +834,21 @@ function useNewWorkspaceHostSelector(input: {
 
   const automaticServerId =
     automaticSelection.routeServerId === routeServerId &&
-    input.allServerIds.includes(automaticSelection.serverId)
+    (input.rememberedServerId === automaticSelection.serverId ||
+      input.allServerIds.includes(automaticSelection.serverId))
       ? automaticSelection.serverId
       : defaultServerId;
   const selectedServerId =
-    manualSelection?.routeServerId === routeServerId &&
-    input.allServerIds.includes(manualSelection.serverId)
+    manualSelection?.routeServerId === input.manualContextKey && Boolean(manualSelection.serverId)
       ? manualSelection.serverId
       : automaticServerId;
 
   const handleSelectHost = useCallback(
     (id: string) => {
-      setManualSelection({ routeServerId, serverId: id });
+      setManualSelection({ routeServerId: input.manualContextKey, serverId: id });
       setHostPickerOpen(false);
     },
-    [routeServerId],
+    [input.manualContextKey],
   );
 
   const handleHostPickerOpenChange = useCallback((open: boolean) => {
@@ -843,6 +869,8 @@ function useNewWorkspaceHostSelector(input: {
 }
 
 interface NewWorkspaceInitialContextState {
+  initialProjectViewKey: string | undefined;
+  hostStatus: HostRuntimeConnectionStatus | undefined;
   allHosts: HostProfile[];
   selectedServerId: string;
   hostPickerOpen: boolean;
@@ -855,12 +883,30 @@ interface NewWorkspaceInitialContextState {
   lastActiveProject: HostProjectListItem | null;
 }
 
+function resolvePreferredHost(
+  serverId: string,
+  preferRouteHost: boolean | undefined,
+  routeProject: HostProjectListItem | null,
+  candidate: HostProjectListItem | null,
+  records?: ProjectWorkspaceDefaultsMap,
+) {
+  if (!candidate) return undefined;
+  if (preferRouteHost && candidate.projectKey === routeProject?.projectKey) return serverId;
+  return records?.[candidate.viewKey]?.serverId;
+}
+
 function useNewWorkspaceInitialContext({
   serverId,
   sourceDirectory: sourceDirectoryProp,
   projectId,
   displayName: displayNameProp,
-}: NewWorkspaceScreenProps): NewWorkspaceInitialContextState {
+  records,
+  preferRouteHost,
+  preferenceProjectKey,
+}: NewWorkspaceScreenProps & {
+  records?: ProjectWorkspaceDefaultsMap;
+  preferenceProjectKey?: string;
+}): NewWorkspaceInitialContextState {
   const allHosts = useHosts();
   const allServerIds = useMemo(() => allHosts.map((h) => h.serverId), [allHosts]);
   const projects = useHostProjects(allServerIds);
@@ -904,6 +950,23 @@ function useNewWorkspaceInitialContext({
   );
   const hostConnectionStatusByServerId = useHostRuntimeConnectionStatuses(allServerIds);
   const workspaceMultiplicityByServerId = useHostFeatureMap(allServerIds, "workspaceMultiplicity");
+  const candidateProject = preferenceProjectKey
+    ? (projects.find((project) => project.viewKey === preferenceProjectKey) ?? null)
+    : (routeProject ??
+      (lastActiveProject
+        ? (resolveHostProjectCandidate({
+            candidate: lastActiveProject,
+            projects,
+            serverId: lastWorkspaceServerId ?? serverId,
+          }) ?? lastActiveProject)
+        : null));
+  const rememberedServerId = resolvePreferredHost(
+    serverId,
+    preferRouteHost,
+    routeProject,
+    candidateProject,
+    records,
+  );
   const {
     selectedServerId,
     hostPickerOpen,
@@ -911,6 +974,9 @@ function useNewWorkspaceInitialContext({
     handleHostPickerOpenChange,
     openHostPicker,
   } = useNewWorkspaceHostSelector({
+    manualContextKey: JSON.stringify([serverId, projectId, sourceDirectoryProp]),
+    rememberedServerId,
+    selectionScopeKey: candidateProject?.viewKey,
     initialServerId: serverId,
     allServerIds,
     projects,
@@ -920,6 +986,8 @@ function useNewWorkspaceInitialContext({
   });
 
   return {
+    initialProjectViewKey: candidateProject?.viewKey,
+    hostStatus: hostConnectionStatusByServerId.get(selectedServerId),
     allHosts,
     selectedServerId,
     hostPickerOpen,
@@ -933,13 +1001,148 @@ function useNewWorkspaceInitialContext({
   };
 }
 
-export function NewWorkspaceScreen({
-  serverId,
-  sourceDirectory: sourceDirectoryProp,
-  projectId,
-  displayName: displayNameProp,
+export function NewWorkspaceScreen(props: NewWorkspaceScreenProps) {
+  const defaults = useProjectWorkspaceDefaults();
+  const global = useFormPreferences({ global: true });
+  const { t } = useTranslation();
+  const toast = useToast();
+  const routeKey = JSON.stringify([props.serverId, props.projectId, props.sourceDirectory]);
+  const [projectSelection, setProjectSelection] = useState<{
+    routeKey: string;
+    projectKey?: string;
+  }>({ routeKey });
+  const preferenceProjectKey =
+    projectSelection.routeKey === routeKey ? projectSelection.projectKey : undefined;
+  const setPreferenceProjectKey = useCallback(
+    (projectKey: string) => setProjectSelection({ routeKey, projectKey }),
+    [routeKey],
+  );
+  const context = useNewWorkspaceInitialContext({
+    ...props,
+    records: defaults.records,
+    preferenceProjectKey,
+  });
+  const supportsMultiplicity = useHostFeature(context.selectedServerId, "workspaceMultiplicity");
+  const connected = useHostRuntimeIsConnected(context.selectedServerId);
+  const picker = useNewWorkspaceProjectPicker({
+    selectedServerId: context.selectedServerId,
+    projects: context.projects,
+    routeProject: context.routeProject,
+    routeProjectContextViewKey: context.routeProjectContextViewKey,
+    lastActiveProject: context.lastActiveProject,
+    allowAllProjects: supportsMultiplicity || !connected,
+  });
+  const selectedProject = picker.selectedProject;
+  const projectKey = resolveProjectDefaultsScope(
+    selectedProject,
+    preferenceProjectKey ?? context.initialProjectViewKey,
+    context.projects,
+  );
+  useEffect(() => {
+    if (projectKey !== "unselected") setPreferenceProjectKey(projectKey);
+  }, [projectKey, setPreferenceProjectKey]);
+  const remembered = getProjectHostPreferences(
+    defaults.records?.[projectKey],
+    context.selectedServerId,
+  );
+  const { entries, error: modelsError } = useProvidersSnapshot(context.selectedServerId, {
+    cwd: picker.selectedSourceDirectory,
+  });
+  const projectPicker = useMemo(
+    () => ({
+      ...picker,
+      handleSelectProjectOption: (id: string) => {
+        const project = picker.projectByOptionId.get(id);
+        if (project) {
+          context.handleSelectHost(context.selectedServerId);
+          setPreferenceProjectKey(project.viewKey);
+        }
+        picker.handleSelectProjectOption(id);
+      },
+    }),
+    [picker, context, setPreferenceProjectKey],
+  );
+  const { save } = defaults;
+  const saveChoice = useCallback(
+    async (
+      serverId: string,
+      preferences: Parameters<typeof defaults.save>[1]["preferences"],
+      agentEdited: boolean,
+    ) => {
+      if (!selectedProject || !serverId) return;
+      try {
+        await save(projectKey, { serverId, preferences }, agentEdited);
+      } catch (error) {
+        toast.error(toErrorMessage(error));
+      }
+    },
+    [projectKey, save, selectedProject, toast],
+  );
+  const saveCurrentChoice = useCallback(
+    (preferences: Parameters<typeof saveChoice>[1], agentEdited: boolean) =>
+      saveChoice(context.selectedServerId, preferences, agentEdited),
+    [context.selectedServerId, saveChoice],
+  );
+  const { retainSelectedProject } = picker;
+  const { handleSelectHost: selectHost } = context;
+  const handleSelectHost = useCallback(
+    (id: string) => {
+      retainSelectedProject();
+      selectHost(id);
+      void saveChoice(id, {}, false);
+    },
+    [retainSelectedProject, selectHost, saveChoice],
+  );
+  const initialContext = useMemo(
+    () => ({ ...context, handleSelectHost }),
+    [context, handleSelectHost],
+  );
+  if (defaults.isLoading || global.isLoading)
+    return (
+      <View style={styles.container}>
+        <Text>{t("newWorkspace.defaults.loading")}</Text>
+      </View>
+    );
+  if (defaults.error)
+    return (
+      <View style={styles.container}>
+        <Text>
+          {t("newWorkspace.defaults.loadFailed", { reason: toErrorMessage(defaults.error) })}
+        </Text>
+        <Button onPress={defaults.reload}>{t("common.actions.retry")}</Button>
+      </View>
+    );
+  return (
+    <ScopedFormPreferencesProvider
+      scopeKey={JSON.stringify([projectKey, context.selectedServerId])}
+      projectKey={projectKey}
+      onEdit={saveCurrentChoice}
+      initialPreferences={remembered}
+      fallbackPreferences={global.preferences}
+      entries={entries}
+      modelsError={modelsError}
+    >
+      <NewWorkspaceContent
+        {...props}
+        initialContext={initialContext}
+        projectPicker={projectPicker}
+        saveProjectDefaults={defaults.save}
+      />
+    </ScopedFormPreferencesProvider>
+  );
+}
+
+function NewWorkspaceContent({
   draftId,
-}: NewWorkspaceScreenProps) {
+  initialLaunchTarget,
+  initialContext,
+  projectPicker,
+  saveProjectDefaults,
+}: NewWorkspaceScreenProps & {
+  initialContext: NewWorkspaceInitialContextState;
+  projectPicker: ReturnType<typeof useNewWorkspaceProjectPicker>;
+  saveProjectDefaults: ReturnType<typeof useProjectWorkspaceDefaults>["save"];
+}) {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
@@ -960,15 +1163,8 @@ export function NewWorkspaceScreen({
     handleHostPickerOpenChange,
     openHostPicker,
     projects,
-    routeProject,
-    routeProjectContextViewKey,
-    lastActiveProject,
-  } = useNewWorkspaceInitialContext({
-    serverId,
-    sourceDirectory: sourceDirectoryProp,
-    projectId,
-    displayName: displayNameProp,
-  });
+    hostStatus,
+  } = initialContext;
   // COMPAT(workspaceMultiplicity): added in v0.1.97, drop the gate when floor >= v0.1.97
   const supportsWorkspaceMultiplicity = useHostFeature(selectedServerId, "workspaceMultiplicity");
   const supportsForgeSearch = useHostFeature(selectedServerId, "forgeSearch");
@@ -977,6 +1173,9 @@ export function NewWorkspaceScreen({
     worktreeSlug: createNameId(),
   }));
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [submittedConfigurationIssue, setSubmittedConfigurationIssue] = useState<string | null>(
+    null,
+  );
   const [creationResult, setCreationResult] = useState<
     WorkspaceCreationResult | { workspace: null }
   >({ workspace: null });
@@ -1001,7 +1200,7 @@ export function NewWorkspaceScreen({
   // something in this screen, so the async preferences load doesn't race a
   // frozen useState initializer.
   const { preferences: formPreferences, updatePreferences: updateFormPreferences } =
-    useFormPreferences();
+    useFormPreferences({ global: true });
   const { config: daemonConfig } = useDaemonConfig(selectedServerId);
   const terminalProfiles: readonly TerminalProfile[] = useMemo(
     () => resolveTerminalProfiles(daemonConfig?.terminalProfiles),
@@ -1011,7 +1210,9 @@ export function NewWorkspaceScreen({
   // reads live from preferences so the async load can't race a frozen
   // initializer. Both go through `resolveLaunchTarget`, so a profile deleted
   // daemon-side falls back to chat rather than leaving a dead selection.
-  const [manualLaunchTarget, setManualLaunchTarget] = useState<LaunchTarget | null>(null);
+  const [manualLaunchTarget, setManualLaunchTarget] = useState<LaunchTarget | undefined>(
+    initialLaunchTarget,
+  );
   const launchTarget = useMemo(
     () => resolveLaunchTarget(manualLaunchTarget ?? formPreferences.launchTarget, terminalProfiles),
     [manualLaunchTarget, formPreferences.launchTarget, terminalProfiles],
@@ -1059,14 +1260,7 @@ export function NewWorkspaceScreen({
     selectedProjectOptionId,
     projectTriggerLabel,
     handleSelectProjectOption: selectProjectOption,
-  } = useNewWorkspaceProjectPicker({
-    selectedServerId,
-    projects,
-    routeProject,
-    routeProjectContextViewKey,
-    lastActiveProject,
-    allowAllProjects: supportsWorkspaceMultiplicity,
-  });
+  } = projectPicker;
   const projectIconTargets = useMemo(
     () => buildNewWorkspaceProjectIconTargets(projects, selectedServerId),
     [projects, selectedServerId],
@@ -1157,6 +1351,7 @@ export function NewWorkspaceScreen({
     setIsolation,
     showRefPicker,
     choice,
+    showIsolationPicker,
     existingWorktreePath,
     workingDirectory,
   } = useWorkspaceIsolation({
@@ -1166,6 +1361,97 @@ export function NewWorkspaceScreen({
     existingWorktrees,
     projectDirectory: selectedSourceDirectory,
   });
+  useFocusEffect(
+    useCallback(() => {
+      if (isTerminalLaunch || isPending) return;
+      return registerNewWorkspacePromptTarget((prompt) => composerEditing.chat.insertText(prompt));
+    }, [composerEditing.chat, isPending, isTerminalLaunch]),
+  );
+  const {
+    preferences: draftPreferences,
+    projectKey: projectScopeKey,
+    modelsError,
+    isLoading: defaultsLoading,
+  } = useFormPreferences();
+  const configurationMessage = useCallback(
+    (needsAgent: boolean) => {
+      if (needsAgent && isConnected && modelsError) {
+        return t("newWorkspace.defaults.modelsLoadFailed", { reason: modelsError });
+      }
+      const issue = resolveWorkspaceDefaultsIssue({
+        hostKnown: allHosts.some((host) => host.serverId === selectedServerId),
+        connected: isConnected,
+        hostLoading: hostStatus === "connecting" || hostStatus === "idle",
+        serverId: selectedServerId,
+        sourceDirectory: selectedSourceDirectory,
+        isolationSupported:
+          draftPreferences.isolation !== "worktree" ||
+          canCreateWorktree ||
+          !supportsWorkspaceMultiplicity,
+        needsAgent,
+        isLoading: composerState?.isModelLoading ?? true,
+        preferencesLoading: defaultsLoading,
+        hasConfiguredProvider: Boolean(draftPreferences.provider),
+        provider: composerState?.selectedProvider ?? null,
+        model: composerState?.selectedModel ?? "",
+        mode: composerState?.selectedMode ?? "",
+        thinking: composerState?.selectedThinkingOptionId ?? "",
+        entries: composerState?.allProviderEntries ?? [],
+      });
+      return issue ? t(`newWorkspace.defaults.${issue.key}`, { value: issue.value }) : null;
+    },
+    [
+      allHosts,
+      hostStatus,
+      selectedServerId,
+      isConnected,
+      selectedSourceDirectory,
+      draftPreferences.isolation,
+      draftPreferences.provider,
+      defaultsLoading,
+      canCreateWorktree,
+      supportsWorkspaceMultiplicity,
+      composerState,
+      modelsError,
+      t,
+    ],
+  );
+  const persistProjectDefaults = useCallback(
+    async (agent?: NonNullable<CreateWorkspaceRequestOptions["agent"]>["config"]) => {
+      if (!selectedProject) return;
+      const preferences = agent
+        ? mergeCreateAgentSelectionPreferences({
+            preferences: { isolation: effectiveIsolation },
+            provider: agent.provider,
+            modelId: agent.model,
+            modeId: agent.modeId,
+            thinkingOptionId: agent.thinkingOptionId,
+            options: agent.providerOptions,
+          })
+        : { isolation: effectiveIsolation };
+      try {
+        await saveProjectDefaults(
+          projectScopeKey ?? selectedProject.viewKey,
+          { serverId: selectedServerId, preferences },
+          Boolean(agent),
+          true,
+        );
+      } catch (error) {
+        const message = t("newWorkspace.defaults.saveFailed", { reason: toErrorMessage(error) });
+        setErrorMessage(message);
+        toast.error(message);
+      }
+    },
+    [
+      selectedProject,
+      projectScopeKey,
+      effectiveIsolation,
+      saveProjectDefaults,
+      selectedServerId,
+      t,
+      toast,
+    ],
+  );
 
   const {
     branchDetails,
@@ -1246,6 +1532,8 @@ export function NewWorkspaceScreen({
 
   const handleSelectProjectOption = useCallback(
     (id: string) => {
+      setErrorMessage(null);
+      setSubmittedConfigurationIssue(null);
       // selectProjectOption enforces selectability (worktree-only when
       // multiplicity is off, any project when it's on); don't re-gate here on
       // canCreateWorktree or non-git projects become unselectable.
@@ -1258,6 +1546,8 @@ export function NewWorkspaceScreen({
 
   const handleSelectWorkspaceHost = useCallback(
     (id: string) => {
+      setErrorMessage(null);
+      setSubmittedConfigurationIssue(null);
       handleSelectHost(id);
       clearPickerSelectionForTargetChange(selectedServerId, id);
     },
@@ -1395,14 +1685,22 @@ export function NewWorkspaceScreen({
     async (payload: MessagePayload) => {
       try {
         setErrorMessage(null);
-        await composerState?.persistFormPreferences();
-        await updateFormPreferences({ launchTarget });
+        setSubmittedConfigurationIssue(null);
+        const issue = configurationMessage(!isEmptyWorkspaceSubmission(payload));
+        if (issue) {
+          setSubmittedConfigurationIssue(issue);
+          return;
+        }
         if (isEmptyWorkspaceSubmission(payload)) {
           setPendingAction("empty");
           let outcome: SubmitOutcome = "background";
           await runCreateEmptyWorkspace({
             payload,
-            ensureWorkspace: async (request) => (await ensureWorkspace(request)).workspace,
+            ensureWorkspace: async (request) => {
+              const result = await ensureWorkspace(request);
+              await persistProjectDefaults();
+              return result.workspace;
+            },
             serverId: selectedServerId,
             navigate: (targetServerId, workspaceId) => {
               if (!isStillOnCreateScreen()) {
@@ -1423,6 +1721,7 @@ export function NewWorkspaceScreen({
 
         setPendingAction("chat");
         const outcome = await runCreateChatAgent({
+          onCreated: persistProjectDefaults,
           payload,
           composerState,
           forkDraftSetup,
@@ -1453,6 +1752,8 @@ export function NewWorkspaceScreen({
       }
     },
     [
+      configurationMessage,
+      persistProjectDefaults,
       composerState,
       draftContextScopeKey,
       creationIdentity,
@@ -1461,13 +1762,11 @@ export function NewWorkspaceScreen({
       ensureWorkspace,
       forkDraftSetup,
       isStillOnCreateScreen,
-      launchTarget,
       leaveFullscreen,
       selectedServerId,
       supportsForgeSearch,
       t,
       toast,
-      updateFormPreferences,
       withConnectedClient,
     ],
   );
@@ -1475,7 +1774,12 @@ export function NewWorkspaceScreen({
   const handleSubmitTerminalLaunch = useCallback(async () => {
     try {
       setErrorMessage(null);
-      await updateFormPreferences({ launchTarget });
+      setSubmittedConfigurationIssue(null);
+      const issue = configurationMessage(false);
+      if (issue) {
+        setSubmittedConfigurationIssue(issue);
+        return;
+      }
       setPendingAction("terminal");
       let outcome: SubmitOutcome = "background";
       await runCreateTerminalWorkspace({
@@ -1510,6 +1814,7 @@ export function NewWorkspaceScreen({
                 workspaceDirectory: input.workspaceDirectory,
               }),
           );
+          await persistProjectDefaults();
           return { terminalId: terminal.id };
         },
         sendTerminalInput: (terminalId, data) => {
@@ -1540,9 +1845,10 @@ export function NewWorkspaceScreen({
       }
     }
   }, [
+    configurationMessage,
+    persistProjectDefaults,
     ensureWorkspace,
     isStillOnCreateScreen,
-    launchTarget,
     queryClient,
     selectedServerId,
     selectedTerminalProfile,
@@ -1550,7 +1856,6 @@ export function NewWorkspaceScreen({
     terminalPromptText,
     toast,
     leaveFullscreen,
-    updateFormPreferences,
     withConnectedClient,
     workingDirectory,
   ]);
@@ -1608,6 +1913,7 @@ export function NewWorkspaceScreen({
       onAddHost: handleAddHost,
     },
     isolation: {
+      visible: showIsolationPicker,
       anchorRef: isolationPickerAnchorRef,
       open: openIsolationPicker,
       openState: isolationPickerOpen,
@@ -1645,7 +1951,12 @@ export function NewWorkspaceScreen({
     launch: {
       serverId: selectedServerId,
       target: launchTarget,
-      onChange: setManualLaunchTarget,
+      onChange: (target) => {
+        setManualLaunchTarget(target);
+        void updateFormPreferences({ launchTarget: target }).catch((error) =>
+          toast.error(toErrorMessage(error)),
+        );
+      },
       profiles: terminalProfiles,
       disabled: isPending,
     },
@@ -1653,6 +1964,7 @@ export function NewWorkspaceScreen({
 
   const importSession = useImportSession({ serverId: selectedServerId, newWorkspace: true });
 
+  const configurationNotice = configurationMessage(!isTerminalLaunch);
   const isComposerFullscreen = composerEditing.isFullscreen(isTerminalLaunch);
   const composer = isTerminalLaunch ? (
     <Composer
@@ -1730,6 +2042,11 @@ export function NewWorkspaceScreen({
         onImportSession={importSession.open}
       >
         {composer}
+        <WorkspaceFeedback
+          notice={configurationNotice}
+          error={errorMessage}
+          submittedIssue={submittedConfigurationIssue}
+        />
       </NewWorkspaceLayout>
       {importSession.sheet}
     </FileDropZone>
@@ -1793,6 +2110,44 @@ function usePluginSetup(input: {
   );
   useLayoutEffect(() => setup.syncInputs(inputs));
   return { setup, pluginProject, canCreateWorktree, isPending: locked };
+}
+
+function WorkspaceFeedback({
+  notice,
+  error,
+  submittedIssue,
+}: {
+  notice: string | null;
+  error: string | null;
+  submittedIssue: string | null;
+}) {
+  const { t } = useTranslation();
+  const message = notice === t("newWorkspace.defaults.loading") ? null : notice;
+  const submissionError = error === notice ? null : error;
+  const isValidationError = error === message || submittedIssue === message;
+  if (!message && !submissionError) return null;
+  return (
+    <View style={styles.feedback} testID="new-workspace-feedback">
+      {message ? (
+        <Text
+          testID="new-workspace-defaults-issue"
+          accessibilityRole={isValidationError ? "alert" : undefined}
+          style={isValidationError ? styles.errorText : styles.noticeText}
+        >
+          {message}
+        </Text>
+      ) : null}
+      {submissionError ? (
+        <Text
+          testID="new-workspace-create-error"
+          accessibilityRole="alert"
+          style={styles.errorText}
+        >
+          {submissionError}
+        </Text>
+      ) : null}
+    </View>
+  );
 }
 
 /** Terminal and chat launches edit in separate sessions; the screen follows the mounted one. */
@@ -1894,6 +2249,22 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize["2xl"],
     fontWeight: theme.fontWeight.normal,
     color: theme.colors.foreground,
+  },
+  feedback: {
+    // Match the title/project glyph rail on desktop and the field inset on compact.
+    paddingHorizontal: { xs: theme.spacing[4] + theme.spacing[3], md: theme.spacing[6] },
+    paddingBottom: theme.spacing[3],
+    gap: theme.spacing[2],
+  },
+  noticeText: {
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.foregroundMuted,
+    lineHeight: theme.fontSize.sm * 1.5,
+  },
+  errorText: {
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.destructive,
+    lineHeight: theme.fontSize.sm * 1.5,
   },
 }));
 

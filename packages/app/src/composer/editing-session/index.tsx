@@ -32,6 +32,7 @@ export class ComposerEditingSession {
   private fullscreen = false;
   private editor: {
     getText(): string;
+    getSelection(): ComposerSelection;
     replaceText(text: string, selection: ComposerSelection): void;
     focus(): void;
   } | null = null;
@@ -47,6 +48,20 @@ export class ComposerEditingSession {
   }
   focus() {
     this.editor?.focus();
+  }
+
+  insertText(value: string): boolean {
+    const editor = this.editor;
+    if (!editor) return false;
+    const text = editor.getText();
+    const { start, end } = editor.getSelection();
+    const caret = start + value.length;
+    editor.replaceText(text.slice(0, start) + value + text.slice(end), {
+      start: caret,
+      end: caret,
+    });
+    editor.focus();
+    return true;
   }
   insertCommand(command: string) {
     const editor = this.editor;

@@ -125,7 +125,7 @@ function parseDesktopDaemonStopReason(
 // ---------------------------------------------------------------------------
 
 function getPaseoHome(): string {
-  return resolvePaseoHome(process.env);
+  return process.env.PASEO_DESKTOP_DAEMON_HOME?.trim() || resolvePaseoHome(process.env);
 }
 
 /** The local credential, only when `listen` is the daemon this desktop app manages. */
@@ -265,10 +265,10 @@ export async function resolveDesktopDaemonStatus(): Promise<DesktopDaemonStatus>
   }
 }
 
-function normalizeVersion(version: string | null): string | null {
+export function normalizeVersion(version: string | null): string | null {
   const trimmed = version?.trim();
   if (!trimmed) return null;
-  return trimmed.replace(/^v/i, "");
+  return trimmed.replace(/^v/i, "").replace(/-review\.\d+$/, "");
 }
 
 function shouldRestartForVersion(current: DesktopDaemonStatus): boolean {

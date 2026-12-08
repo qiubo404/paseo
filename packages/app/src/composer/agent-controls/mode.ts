@@ -1,6 +1,35 @@
 import type { DraftAgentControlsProps } from "@/composer/agent-controls";
 import type { AgentMode } from "@getpaseo/protocol/agent-types";
 import type { AgentProviderDefinition } from "@getpaseo/protocol/provider-manifest";
+import { PLAN_MODE_FEATURE_ID, selectableComposerModes } from "@/agent-controls/policy";
+
+export function resolveAgentModeShortcut(input: {
+  provider: string;
+  planMode: boolean | undefined;
+  modeOptions: readonly AgentMode[];
+  selectedMode: string | null | undefined;
+}):
+  | { type: "feature"; featureId: string; value: boolean }
+  | { type: "mode"; modeId: string }
+  | null {
+  if (input.provider === "codex") {
+    if (input.planMode === undefined) return null;
+    return {
+      type: "feature",
+      featureId: PLAN_MODE_FEATURE_ID,
+      value: !input.planMode,
+    };
+  }
+  const modeOptions = selectableComposerModes(input.provider, input.modeOptions);
+  if (input.provider === "claude" && !modeOptions.some((mode) => mode.id === input.selectedMode)) {
+    return modeOptions[0] ? { type: "mode", modeId: modeOptions[0].id } : null;
+  }
+  const modeId = resolveNextAgentModeId({
+    modeOptions,
+    selectedMode: input.selectedMode,
+  });
+  return modeId ? { type: "mode", modeId } : null;
+}
 
 export function resolveNextAgentModeId({
   modeOptions,

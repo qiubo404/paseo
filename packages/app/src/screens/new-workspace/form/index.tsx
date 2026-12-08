@@ -94,6 +94,7 @@ export interface NewWorkspaceFormProps {
   };
   isolation: PickerControl & {
     choice: IsolationChoice;
+    visible: boolean;
     canCreateWorktree: boolean;
     onSelect: (isolation: Isolation) => void;
     /** The project's worktrees other than its own directory, newest first. */
@@ -411,7 +412,7 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
   const refPicker = useRefPicker(base, isPending);
 
   const selectedHostLabel =
-    host.allHosts.find((h) => h.serverId === host.selectedServerId)?.label ?? "Host";
+    host.allHosts.find((h) => h.serverId === host.selectedServerId)?.label ?? host.selectedServerId;
   const selectedProject = project.selectedProject;
   const selectedProjectIconUri = selectedProject
     ? (project.iconDataByProjectViewKey.get(selectedProject.viewKey) ?? null)
@@ -483,7 +484,7 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
       />
     </HostPicker>
   );
-  const isolationField = isolation.canCreateWorktree ? (
+  const isolationField = isolation.visible ? (
     <FieldTrigger
       ref={isolation.anchorRef}
       variant={variant}

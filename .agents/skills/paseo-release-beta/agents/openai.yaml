@@ -1,0 +1,4 @@
+interface:
+  display_name: "Paseo Beta 发布"
+  short_description: "按 Paseo Beta 发布流程完成版本发布并核对发布完成清单"
+  default_prompt: "使用 $paseo-release-beta 按 Paseo 的 Beta 发布流程执行并验证发布结果"

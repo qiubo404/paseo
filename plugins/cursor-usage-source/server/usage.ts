@@ -258,18 +258,20 @@ export async function fetchUsage(
     const totalSpend = centsToDollars(resp.planUsage.totalSpend);
     const remaining = centsToDollars(resp.planUsage.remaining);
     const limit = centsToDollars(resp.planUsage.limit);
-    balances.push({
-      id: "plan_usage",
-      label: "Plan usage",
-      // The dollar amounts already say what the balance is.
-      shortLabel: "",
-      used: totalSpend,
-      remaining,
-      limit,
-      unit: "usd",
-      resetsAt: billingCycleEnd,
-      tone: toneFromUsedPct(usedPctOf(totalSpend, limit)),
-    });
+    if (totalSpend !== null || remaining !== null || limit !== null) {
+      balances.push({
+        id: "plan_usage",
+        label: "Plan usage",
+        // The dollar amounts already say what the balance is.
+        shortLabel: "",
+        used: totalSpend,
+        remaining,
+        limit,
+        unit: "usd",
+        resetsAt: billingCycleEnd,
+        tone: toneFromUsedPct(usedPctOf(totalSpend, limit)),
+      });
+    }
   }
 
   return {

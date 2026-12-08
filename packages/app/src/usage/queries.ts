@@ -1,6 +1,8 @@
 import { useTranslation } from "react-i18next";
+import type { MutableDaemonConfig } from "@getpaseo/protocol/messages";
+import { daemonConfigQueryKey } from "@/data/daemon-config";
 import { supportsUsageReports } from "@getpaseo/client/internal/daemon-client";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { UsageReportChangedStatusPayloadSchema } from "@getpaseo/protocol/messages";
 import {
   skipToken,
@@ -10,7 +12,20 @@ import {
   type QueryKey,
 } from "@tanstack/react-query";
 import { useShallow } from "zustand/shallow";
-import { useFetchQuery } from "@/data/query";
+import { useFetchQueries, useFetchQuery, useReplicaQueries } from "@/data/query";
+import { useDaemonConfig } from "@/hooks/use-daemon-config";
+import { useRetainedPanelActive } from "@/components/retained-panel";
+import { useAppActivelyVisible } from "@/hooks/use-app-visible";
+import { getIsElectron } from "@/constants/platform";
+import { readDesktopSystemIdleTimeMs } from "@/desktop/electron/idle";
+import { invokeDesktopCommand } from "@/desktop/electron/invoke";
+import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
+import { useUsageInSidebar } from "./in-sidebar";
+import {
+  createUsageRefreshScheduler,
+  usageRefreshTargetKey,
+  type UsageRefreshTarget,
+} from "./refresh-scheduler";
 import { useHostFeature } from "@/runtime/host-features";
 import {
   getHostRuntimeStore,
@@ -29,6 +44,7 @@ import {
   markUsageRefreshFailure,
   nextUsagePollDelayMs,
   replaceReport,
+  enabledHostUsageReports,
   resolveAgentUsageView,
   resolveUsageRefresh,
   resolveUsageView,
@@ -161,7 +177,7 @@ async function getReport(
  * Applies the reports a host updates on its own (from live Claude or Codex rate-limit telemetry)
  * to every usage list of that host showing the account, so they move without a poll.
  */
-function useLiveUsageReports(serverId: string | null, enabled: boolean): void {
+export function useLiveUsageReports(serverId: string | null, enabled: boolean): void {
   const queryClient = useQueryClient();
   const client = useHostRuntimeClient(serverId ?? "");
   const connected = useHostRuntimeIsConnected(serverId ?? "");
@@ -267,7 +283,273 @@ export function useHostUsage(serverId: string): { view: UsageView; refresh: () =
   return { view, refresh };
 }
 
+/** All configured hosts, with independent requests and the same cache as their cards/sidebar. */
+export function useAllHostsUsage() {
+  const queryClient = useQueryClient();
+  const hosts = useUsageHosts();
+  const settingHosts = useSessionStore(
+    useShallow((state) =>
+      hosts
+        .filter((host) => state.sessions[host.serverId]?.serverInfo?.features?.usageSetting)
+        .map((host) => host.serverId),
+    ),
+  );
+  const configs = useReplicaQueries<MutableDaemonConfig>(
+    hosts.map((host) => ({
+      queryKey: daemonConfigQueryKey(host.serverId),
+      queryFn: async () => (await requireClient(host.serverId).getDaemonConfig()).config,
+      enabled: host.isConnected && host.supportsUsage,
+      pushEvent: "status:daemon_config_changed",
+    })),
+  );
+  const enabled = hosts.map((host, index) => {
+    if (!settingHosts.includes(host.serverId)) return true;
+    const config = configs[index]!.data;
+    return config ? config.usage?.enabled !== false : undefined;
+  });
+  const queries = useFetchQueries<UsageReportEntry[]>(
+    hosts.map((host, index) => ({
+      queryKey: usageReportsQueryKey(host.serverId),
+      queryFn: () => listReports(queryClient, host.serverId),
+      enabled: host.isConnected && host.supportsUsage && enabled[index] === true,
+      // A removed/reordered host must never inherit another host's placeholder reports.
+      dataShape: "value",
+      staleTimeMs: REPORTS_STALE_TIME_MS,
+      retry: false,
+    })),
+  );
+  const refreshHost = useCallback(
+    (serverId: string) => {
+      void refreshReports(queryClient, serverId).catch(() => undefined);
+    },
+    [queryClient],
+  );
+  const reportingHosts = hosts.filter(
+    (host, index) => host.isConnected && host.supportsUsage && enabled[index] === true,
+  );
+  const mutation = useMutation({
+    mutationFn: () =>
+      Promise.allSettled(reportingHosts.map((host) => refreshReports(queryClient, host.serverId))),
+  });
+  const groups = hosts.map((host, index) => {
+    const query = queries[index]!;
+    const view = resolveUsageView({
+      hostLabel: host.label,
+      enabled: enabled[index],
+      isConnected: host.isConnected,
+      supportsUsage: host.supportsUsage,
+      query: toQueryState(query),
+    });
+    const errorMessage = query.error instanceof Error ? query.error.message : String(query.error);
+    return {
+      host,
+      view,
+      // Keep previous/streamed cards, but never present a failed refresh as fresh data.
+      refreshError: view.kind === "ready" && query.error ? errorMessage : null,
+    };
+  });
+  const { mutate } = mutation;
+  const refreshAll = useCallback(() => mutate(), [mutate]);
+  return {
+    groups,
+    refreshHost,
+    refreshAll,
+    isRefreshing: mutation.isPending || queries.some((query) => query.isFetching),
+    canRefresh: reportingHosts.length > 0,
+  };
+}
+
 const NO_REPORTS: UsageReportEntry[] = [];
+
+function sidebarUsageQueryKey(scope: UsageRefreshTarget) {
+  return scope.agentId
+    ? agentUsageQueryKey(scope.serverId, scope.agentId, scope.usageScopeKey)
+    : usageReportsQueryKey(scope.serverId);
+}
+
+function useFocusedUsageTarget() {
+  const workspace = useActiveWorkspaceSelection();
+  const agentId = useSessionStore((state) => {
+    if (!workspace) return null;
+    const session = state.sessions[workspace.serverId];
+    const focused = session?.focusedAgentId;
+    return focused && session.agents.get(focused)?.workspaceId === workspace.workspaceId
+      ? focused
+      : null;
+  });
+  const serverId = workspace?.serverId;
+  const terminalId = useSessionStore((state) =>
+    serverId ? state.sessions[serverId]?.focusedTerminalId : null,
+  );
+  const hasWorkspace = Boolean(workspace);
+  const usageScopeKey = useAgentUsageScopeKey(serverId ?? "", agentId ?? undefined);
+  const focused = useMemo<UsageRefreshTarget | null>(() => {
+    if (!serverId) return null;
+    // Terminals have no agent-account identity; use their own host's reports.
+    if (terminalId) return { serverId };
+    if (agentId) return { serverId, agentId, usageScopeKey };
+    return null;
+  }, [serverId, agentId, terminalId, usageScopeKey]);
+  return { focused, hasWorkspace };
+}
+
+function resolveSidebarUsageError(input: {
+  queryError: unknown;
+  canReport: boolean;
+  hasTarget: boolean;
+  hostLabel: string;
+  hasConfig: boolean;
+  configLoading: boolean;
+}): string | null {
+  if (input.queryError) {
+    return input.queryError instanceof Error ? input.queryError.message : String(input.queryError);
+  }
+  if (!input.canReport && input.hasTarget) return usageCopy.hostUnavailable(input.hostLabel);
+  if (!input.hasConfig && !input.configLoading && input.hasTarget) {
+    return usageCopy.settingsUnavailable;
+  }
+  return null;
+}
+
+function resolveSidebarUsageSettled(input: {
+  hasTarget: boolean;
+  hasFallbackServer: boolean;
+  settingReady: boolean;
+  settingEnabled: boolean;
+  canReport: boolean;
+  hasFetched: boolean;
+  configLoading: boolean;
+}): boolean {
+  if (!input.hasTarget) return !input.hasFallbackServer;
+  if (!input.settingReady) return false;
+  if (!input.settingEnabled || !input.canReport) return true;
+  return input.hasFetched && !input.configLoading;
+}
+
+/** Mounted once by the sidebar root; its consumers share both the query and the timer. */
+export function useSidebarUsageQuery(fallbackServerId: string | null) {
+  const queryClient = useQueryClient();
+  const { focused, hasWorkspace } = useFocusedUsageTarget();
+  const [lastChat, setLastChat] = useState<UsageRefreshTarget | null>(null);
+  useEffect(() => {
+    if (focused?.agentId) setLastChat(focused);
+  }, [focused]);
+  const target = useMemo(
+    () => focused ?? lastChat ?? (fallbackServerId ? { serverId: fallbackServerId } : null),
+    [focused, lastChat, fallbackServerId],
+  );
+  const panelActive = useRetainedPanelActive();
+  const active = useAppActivelyVisible() && panelActive;
+  const { inSidebar } = useUsageInSidebar();
+  const targetServerId = target?.serverId ?? null;
+  const canReport = useHostReportsUsage(targetServerId ?? "");
+  const setting = useUsageSetting(targetServerId);
+  const { config, isLoading: configLoading } = useDaemonConfig(targetServerId);
+  useLiveUsageReports(targetServerId, setting.enabled && active);
+  const key = target ? usageRefreshTargetKey(target) : null;
+  const query = useFetchQuery<UsageReportEntry[]>({
+    queryKey: target ? sidebarUsageQueryKey(target) : ["usage", "sidebar", "none"],
+    queryFn: skipToken,
+    enabled: false,
+    dataShape: "value",
+    staleTimeMs: REPORTS_STALE_TIME_MS,
+    gcTime: 0,
+    retry: false,
+  });
+  const current = useRef({ key, active, inSidebar, canReport, focused, lastChat, hasWorkspace });
+  current.current = { key, active, inSidebar, canReport, focused, lastChat, hasWorkspace };
+  const requestedKey = useRef<string | null>(null);
+  const scheduler = useMemo(
+    () =>
+      createUsageRefreshScheduler({
+        now: Date.now,
+        readIdleMs: () =>
+          getIsElectron() ? readDesktopSystemIdleTimeMs(invokeDesktopCommand) : Promise.resolve(0),
+        canRefresh: (scope) => {
+          const state = current.current;
+          return Boolean(
+            state.key === usageRefreshTargetKey(scope) &&
+            state.active &&
+            state.inSidebar &&
+            state.canReport &&
+            (state.focused || (!state.lastChat && !state.hasWorkspace)),
+          );
+        },
+        updatedAt: (scope) =>
+          queryClient.getQueryState(sidebarUsageQueryKey(scope))?.dataUpdatedAt ?? 0,
+        fetch: (scope, forceRefresh) => {
+          requestedKey.current = usageRefreshTargetKey(scope);
+          return queryClient.fetchQuery({
+            queryKey: sidebarUsageQueryKey(scope),
+            queryFn: ({ signal }) =>
+              streamReports({
+                queryClient,
+                queryKey: sidebarUsageQueryKey(scope),
+                serverId: scope.serverId,
+                agentId: scope.agentId,
+                forceRefresh,
+                signal,
+              }),
+            staleTime: 0,
+            retry: false,
+          });
+        },
+      }),
+    [queryClient],
+  );
+  useEffect(() => {
+    if (!target || !active || !inSidebar || !canReport || (!focused && lastChat)) return;
+    const check = () => {
+      void scheduler
+        .refresh(target, { verifyAccount: requestedKey.current !== key })
+        .catch(() => undefined);
+    };
+    check();
+    // Also checks for resumed desktop activity, using local idle time rather than vendor requests.
+    if (!focused) return;
+    const timer = setInterval(check, 60_000);
+    return () => clearInterval(timer);
+  }, [target, key, active, inSidebar, canReport, focused, lastChat, hasWorkspace, scheduler]);
+  const refresh = useCallback(() => {
+    if (target && focused) void scheduler.refresh(target, { force: true }).catch(() => undefined);
+  }, [target, focused, scheduler]);
+  const reports = useMemo(
+    () =>
+      setting.enabled && config
+        ? enabledHostUsageReports(query.data ?? NO_REPORTS, config.providers)
+        : NO_REPORTS,
+    [config, query.data, setting.enabled],
+  );
+  const hostLabel = useHosts().find((host) => host.serverId === target?.serverId)?.label ?? "";
+  const error = resolveSidebarUsageError({
+    queryError: query.error,
+    canReport,
+    hasTarget: Boolean(target),
+    hostLabel,
+    hasConfig: Boolean(config),
+    configLoading,
+  });
+  const settled = resolveSidebarUsageSettled({
+    hasTarget: Boolean(target),
+    hasFallbackServer: fallbackServerId !== null,
+    settingReady: setting.ready,
+    settingEnabled: setting.enabled,
+    canReport,
+    hasFetched: query.dataUpdatedAt > 0 || query.errorUpdatedAt > 0,
+    configLoading,
+  });
+  return {
+    reports,
+    refresh,
+    busy: query.isFetching,
+    disabled: !focused || !canReport,
+    hasTarget: setting.enabled && Boolean(focused || lastChat),
+    loading: query.isFetching || configLoading,
+    settled,
+    label: hostLabel,
+    error,
+  };
+}
 
 interface UsageHostReportsInput {
   serverId: string | null;
@@ -284,6 +566,7 @@ export function useUsageHostReports({ serverId, shouldPoll = false }: UsageHostR
 } {
   const setting = useUsageSetting(serverId);
   const queryClient = useQueryClient();
+  const { config, isLoading: configLoading } = useDaemonConfig(serverId);
   const query = useFetchQuery({
     enabled: setting.enabled,
     queryKey: usageReportsQueryKey(serverId ?? ""),
@@ -298,13 +581,20 @@ export function useUsageHostReports({ serverId, shouldPoll = false }: UsageHostR
     refetchInterval: shouldPoll ? pollDelay : false,
   });
   useLiveUsageReports(serverId, setting.enabled);
+  const reports = useMemo(
+    () =>
+      setting.enabled && config
+        ? enabledHostUsageReports(query.data ?? NO_REPORTS, config.providers)
+        : NO_REPORTS,
+    [config, query.data, setting.enabled],
+  );
   if (serverId === null || !setting.ready) {
     return { reports: NO_REPORTS, settled: serverId === null };
   }
   if (!setting.enabled) return { reports: NO_REPORTS, settled: true };
   return {
-    reports: query.data ?? NO_REPORTS,
-    settled: query.dataUpdatedAt > 0 || query.errorUpdatedAt > 0,
+    reports,
+    settled: (query.dataUpdatedAt > 0 || query.errorUpdatedAt > 0) && !configLoading,
   };
 }
 

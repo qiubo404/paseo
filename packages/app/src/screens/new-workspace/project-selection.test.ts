@@ -256,6 +256,31 @@ describe("reconcileProjectSelection", () => {
     expect(resolveProjectSelection(reconciled, nextHost)).toBe(equivalent);
   });
 
+  it("refreshes a selected project after its grouping key changes while another host is selected", () => {
+    const selected = project("host-local-key", "host-a");
+    const otherHostProject = project("remote:gitlab/project", "host-b");
+    const grouped = {
+      ...otherHostProject,
+      hosts: [...selected.hosts, ...otherHostProject.hosts],
+    };
+    const current: ProjectSelection = {
+      contextKey: "",
+      project: selected,
+      originProject: selected,
+      source: "manual",
+    };
+    const afterGitInit = context({
+      selectedServerId: "host-b",
+      initialProject: grouped,
+      projects: [grouped],
+    });
+
+    const reconciled = reconcileProjectSelection(current, afterGitInit);
+
+    expect(reconciled.project).toBe(grouped);
+    expect(resolveProjectSelection(reconciled, afterGitInit)).toBe(grouped);
+  });
+
   it("ignores a stale placement view collision and selects the persisted equivalent", () => {
     const stalePlacementViewKey = JSON.stringify(["host-b", "opaque-project"]);
     const selected = {
@@ -457,7 +482,7 @@ describe("reconcileProjectSelection", () => {
     expect(resolveProjectSelection(preservedOrigin, archiveGap)).toBe(selected);
   });
 
-  it("falls back when the only equivalent project is not selectable", () => {
+  it("retains the selected project when no equivalent is selectable on the next host", () => {
     const selected = project("shared", "host-a");
     const unselectableEquivalent = {
       ...project("shared", "host-b"),
@@ -488,7 +513,7 @@ describe("reconcileProjectSelection", () => {
       projects: selectableProjects,
     });
 
-    expect(reconcileProjectSelection(current, selectableContext).project).toBe(fallback);
+    expect(reconcileProjectSelection(current, selectableContext).project).toBe(selected);
   });
 
   it("does not equate projects without a persisted project key", () => {
@@ -515,7 +540,7 @@ describe("reconcileProjectSelection", () => {
           projects: [sameName, fallback],
         }),
       ).project,
-    ).toBe(fallback);
+    ).toBe(selected);
   });
 
   it("preserves an opaque project key ending in whitespace", () => {
@@ -637,7 +662,7 @@ describe("reconcileProjectSelection", () => {
     expect(resolveProjectSelection(current, archiveGap)).toEqual(remembered);
   });
 
-  it("falls back when the selected project disappears without a pending archive", () => {
+  it("retains a missing selected project until the user chooses a replacement", () => {
     const remembered = project("remembered");
     const fallback = project("fallback");
     const current = createProjectSelection(
@@ -650,7 +675,7 @@ describe("reconcileProjectSelection", () => {
 
     expect(reconcileProjectSelection(current, withoutRemembered)).toEqual({
       contextKey: "host:",
-      project: fallback,
+      project: remembered,
       source: "initial",
     });
   });

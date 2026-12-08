@@ -82,6 +82,7 @@ function retainDownloadProgressSubscription(updater: DesktopAppUpdater): () => v
 }
 
 export interface UseDesktopAppUpdaterReturn {
+  notificationOnly: boolean | null;
   isDesktopApp: boolean;
   updateMode: DesktopUpdateMode;
   isLoadingSettings: boolean;
@@ -168,6 +169,7 @@ export function useDesktopAppUpdater(): UseDesktopAppUpdaterReturn {
   }, [checkForUpdates, isDesktopApp, snapshot.status, updateMode]);
 
   return {
+    notificationOnly: snapshot.notificationOnly,
     isDesktopApp,
     updateMode,
     isLoadingSettings,

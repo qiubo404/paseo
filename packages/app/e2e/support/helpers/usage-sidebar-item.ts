@@ -62,13 +62,14 @@ function sourceIcon(plugin: string): string {
   return readFileSync(path.join(PLUGINS_DIR, plugin, "icon.svg"), "utf8");
 }
 
-function inOneDay(): string {
-  return new Date(Date.now() + 24 * 60 * 60_000).toISOString();
+function inOneDay(now: number): string {
+  // Keep the displayed day away from its boundary while the browser clock advances.
+  return new Date(now + (24 * 60 + 30) * 60_000).toISOString();
 }
 
 /** Claude and Codex reports shaped like the built-in sources report them. */
-export function claudeAndCodexReports(): UsageReportEntry[] {
-  const fetchedAt = new Date().toISOString();
+export function claudeAndCodexReports(now: number = Date.now()): UsageReportEntry[] {
+  const fetchedAt = new Date(now).toISOString();
   return [
     {
       id: "claude:default",
@@ -87,7 +88,7 @@ export function claudeAndCodexReports(): UsageReportEntry[] {
             shortLabel: "5h",
             summary: true,
             usedPct: 31,
-            resetsAt: inOneDay(),
+            resetsAt: inOneDay(now),
           },
           {
             id: "weekly",
@@ -95,7 +96,7 @@ export function claudeAndCodexReports(): UsageReportEntry[] {
             shortLabel: "wk",
             summary: true,
             usedPct: 54,
-            resetsAt: inOneDay(),
+            resetsAt: inOneDay(now),
           },
         ],
       },
@@ -117,7 +118,7 @@ export function claudeAndCodexReports(): UsageReportEntry[] {
             shortLabel: "5h",
             summary: true,
             usedPct: 7,
-            resetsAt: inOneDay(),
+            resetsAt: inOneDay(now),
           },
           {
             id: "weekly",
@@ -125,7 +126,7 @@ export function claudeAndCodexReports(): UsageReportEntry[] {
             shortLabel: "wk",
             summary: true,
             usedPct: 12,
-            resetsAt: inOneDay(),
+            resetsAt: inOneDay(now),
           },
         ],
       },
@@ -331,13 +332,31 @@ export async function recordUsageCardPositionsAfterRelease(
     });
 }
 
-/** Each pinned value as it reads: a percent or amount and its short label, "31% 5h". */
+/** Each pinned value as it reads: a percent or amount and its short label, "31% 5h" or "31% 2h 15m". */
 export async function expectPinnedUsage(
   page: Page,
   values: ReadonlyArray<string | RegExp>,
 ): Promise<void> {
   const pinned = usageItem(page).getByTestId("sidebar-usage-pinned-value");
   await expect(pinned).toHaveText(values);
+}
+
+export async function expectPinnedUsageFits(page: Page): Promise<void> {
+  // Read parent and children in one frame while the compact drawer is moving.
+  await expect
+    .poll(() =>
+      usageItem(page).evaluate((element) => {
+        const summary = element.getBoundingClientRect();
+        const values = element.querySelectorAll('[data-testid="sidebar-usage-pinned-value"]');
+        if (values.length === 0) return false;
+        for (const value of values) {
+          const bounds = value.getBoundingClientRect();
+          if (bounds.left < summary.left || bounds.right > summary.right) return false;
+        }
+        return true;
+      }),
+    )
+    .toBe(true);
 }
 
 /** Drags the docked sidebar's edge to a page x; the sidebar stops at its own minimum and maximum. */

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { AttachmentMetadata, AttachmentStore, SaveAttachmentInput } from "@/attachments/types";
 import { __setAttachmentStoreForTests } from "./store";
+import { prepareChatImage, findChatImage, attachChatImage } from "./chat-image.web";
 import {
   encodeAttachmentsForSend,
   garbageCollectAttachments,
@@ -61,6 +62,80 @@ function createRecordingStore(): AttachmentStore & {
 describe("attachment service", () => {
   afterEach(() => {
     __setAttachmentStoreForTests(null);
+  });
+
+  it("freezes the acquired image bytes and keeps image identity scoped to its chat", async () => {
+    const store = createRecordingStore();
+    store.encodeBase64 = async () => btoa("displayed snapshot");
+    __setAttachmentStoreForTests(store);
+    const snapshot = await prepareChatImage({
+      draftKey: "chat-a",
+      metadata: createAttachment(),
+      invalidMessage: "Invalid image",
+    });
+    store.encodeBase64 = async () => btoa("rewritten file");
+    expect(await snapshot.blob.text()).toBe("displayed snapshot");
+    const other = await prepareChatImage({
+      draftKey: "chat-b",
+      uri: "data:image/png;base64," + btoa("displayed snapshot"),
+      invalidMessage: "Invalid image",
+    });
+    expect(snapshot.contentKey).not.toBe(other.contentKey);
+    expect(store.savedSources).toEqual([]);
+  });
+
+  it("finds an existing draft copy by its image content when reopening a historical image", async () => {
+    const store = createRecordingStore();
+    store.encodeBase64 = async () => btoa("same image");
+    __setAttachmentStoreForTests(store);
+    const snapshot = await prepareChatImage({
+      draftKey: "chat",
+      metadata: createAttachment(),
+      invalidMessage: "Invalid image",
+    });
+    const image = {
+      kind: "image" as const,
+      metadata: createAttachment({ id: "independent-copy" }),
+      comments: [{ id: "note", text: "Keep this", x: 0.2, y: 0.3 }],
+    };
+    expect(
+      await findChatImage({
+        draftKey: "chat",
+        snapshot,
+        draft: { text: "existing text", attachments: [image] },
+      }),
+    ).toBe(image);
+  });
+
+  it("saves an independent copy and updates it without duplicating or overwriting the draft", async () => {
+    const { useDraftStore } = await import("@/stores/draft-store");
+    const store = createRecordingStore();
+    store.encodeBase64 = async () => btoa("reviewed image");
+    __setAttachmentStoreForTests(store);
+    const draftKey = "history-review-service-test";
+    useDraftStore
+      .getState()
+      .saveDraftInput({ draftKey, draft: { text: "Keep this text", attachments: [] } });
+    const snapshot = await prepareChatImage({
+      draftKey,
+      metadata: createAttachment({ id: "history-original" }),
+      invalidMessage: "Invalid image",
+    });
+    const comments = [{ id: "note", text: "Move this", x: 0.2, y: 0.3 }];
+    await attachChatImage({ draftKey, snapshot, comments });
+    const first = useDraftStore.getState().getDraftInput(draftKey)!;
+    expect(first.text).toBe("Keep this text");
+    expect(first.attachments).toHaveLength(1);
+    expect(first.attachments[0]).toMatchObject({ kind: "image", comments });
+    expect(first.attachments[0].kind === "image" && first.attachments[0].metadata.id).not.toBe(
+      "history-original",
+    );
+    await attachChatImage({ draftKey, snapshot, comments: [] });
+    expect(useDraftStore.getState().getDraftInput(draftKey)?.attachments).toHaveLength(1);
+    expect(useDraftStore.getState().getDraftInput(draftKey)?.attachments[0]).toMatchObject({
+      comments: [],
+    });
+    useDraftStore.getState().clearDraftInput({ draftKey });
   });
 
   it("persists raw bytes without requiring a base64 wrapper", async () => {

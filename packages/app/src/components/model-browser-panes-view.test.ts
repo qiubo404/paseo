@@ -274,18 +274,21 @@ describe("model picker rail", () => {
 });
 
 describe("model picker initial selection", () => {
-  it("opens on the selected provider with its model active", () => {
-    const { projection } = open(input());
+  it("opens on the selected provider when the surface does not offer profiles", () => {
+    const { projection } = open(input({ profiles: null }));
     expect(projection.railKey).toBe("claude");
     expect(projection.focus).toBe("list");
     expect(projection.activeKey).toBe("model:claude:opus-5.5");
   });
 
-  it("opens on Profiles when nothing is selected and profiles exist", () => {
-    const { projection } = open(input({ selectedProvider: "", selectedModel: "" }));
-    expect(projection.railKey).toBe(MODEL_PICKER_PROFILES_RAIL_KEY);
-    expect(projection.pane.kind).toBe("profiles");
-  });
+  it.each([{ rows: profiles }, { rows: [] }])(
+    "opens on Profiles even with a selected model",
+    ({ rows }) => {
+      const { projection } = open(input({ profiles: rows }));
+      expect(projection.railKey).toBe(MODEL_PICKER_PROFILES_RAIL_KEY);
+      expect(projection.pane.kind).toBe("profiles");
+    },
+  );
 
   it("opens on the first ready provider when nothing is selected and there are no profiles", () => {
     const { projection } = open(
@@ -297,7 +300,7 @@ describe("model picker initial selection", () => {
 
 describe("model picker provider pane", () => {
   it("shows the current Claude models and folds the 15 older ones", () => {
-    const { projection } = open(input());
+    const { projection } = open(input({ profiles: null }));
     expect(projection.pane).toMatchObject({
       kind: "provider",
       providerId: "claude",
@@ -313,14 +316,14 @@ describe("model picker provider pane", () => {
   });
 
   it("opens the fold when the selected model is folded", () => {
-    const { projection } = open(input({ selectedModel: "claude-older-3" }));
+    const { projection } = open(input({ profiles: null, selectedModel: "claude-older-3" }));
     expect(projection.pane.items[4]).toMatchObject({ kind: "fold", expanded: true });
     expect(modelIds(projection)).toEqual([...claudeCurrent, ...claudeOlder]);
     expect(projection.activeKey).toBe("model:claude:claude-older-3");
   });
 
   it("toggles the fold in place", () => {
-    const pickerInput = input();
+    const pickerInput = input({ profiles: null });
     const { state } = open(pickerInput);
     const expanded = reduceModelPicker(state, {
       kind: "toggleFold",
@@ -515,13 +518,13 @@ describe("model picker search", () => {
   });
 
   it("ignores surrounding whitespace and returns to browse when cleared", () => {
-    expect(search("   ").pane.kind).toBe("provider");
+    expect(search("   ").pane.kind).toBe("profiles");
   });
 });
 
 describe("model picker keyboard", () => {
   it("moves through the list with the arrow keys and wraps", () => {
-    const pickerInput = input();
+    const pickerInput = input({ profiles: null });
     let state = open(pickerInput).state;
     state = nextState(press(pickerInput, state, "ArrowDown"));
     expect(projectModelPicker(pickerInput, state).activeKey).toBe("model:claude:fable-5.2");
@@ -531,7 +534,7 @@ describe("model picker keyboard", () => {
   });
 
   it("selects the active model on Enter", () => {
-    const pickerInput = input();
+    const pickerInput = input({ profiles: null });
     const state = nextState(press(pickerInput, open(pickerInput).state, "ArrowDown"));
     expect(press(pickerInput, state, "Enter")).toEqual({
       kind: "selectModel",
@@ -541,7 +544,7 @@ describe("model picker keyboard", () => {
   });
 
   it("toggles the fold on Enter and keeps it active", () => {
-    const pickerInput = input();
+    const pickerInput = input({ profiles: null });
     const onFold = nextState(press(pickerInput, open(pickerInput).state, "ArrowUp"));
     const expanded = nextState(press(pickerInput, onFold, "Enter"));
     const projection = projectModelPicker(pickerInput, expanded);
@@ -550,7 +553,7 @@ describe("model picker keyboard", () => {
   });
 
   it("moves to the rail with ArrowLeft and switches providers with the arrow keys", () => {
-    const pickerInput = input();
+    const pickerInput = input({ profiles: null });
     let state = nextState(press(pickerInput, open(pickerInput).state, "ArrowLeft"));
     let projection = projectModelPicker(pickerInput, state);
     expect(projection.focus).toBe("rail");
@@ -619,7 +622,7 @@ describe("model picker keyboard", () => {
     const searching = reduceModelPicker(open(pickerInput).state, { kind: "query", query: "gpt" });
     const cleared = nextState(press(pickerInput, searching, "Escape"));
     expect(cleared.query).toBe("");
-    expect(projectModelPicker(pickerInput, cleared).pane.kind).toBe("provider");
+    expect(projectModelPicker(pickerInput, cleared).pane.kind).toBe("profiles");
     expect(press(pickerInput, cleared, "Escape")).toBeNull();
   });
 

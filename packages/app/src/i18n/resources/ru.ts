@@ -206,6 +206,14 @@ export const ru: TranslationResources = {
       loadFailed: "Не удалось загрузить очередь",
       retry: "Повторить",
     },
+    imageReview: {
+      ...en.composer.imageReview,
+      commentNumber: "Комментарий {{number}}",
+      comment: "Добавить комментарий",
+      hint: "Нажмите на изображение, чтобы добавить комментарий. Перетаскивайте для перемещения, прокручивайте для масштаба.",
+      delete: "Удалить",
+      done: "Готово",
+    },
     attachments: {
       addImage: "Добавить изображение",
       pasteImage: "Вставить изображение",
@@ -358,6 +366,14 @@ export const ru: TranslationResources = {
     },
   },
   message: {
+    imageCopy: "Копировать изображение",
+    imageCopying: "Копирование изображения...",
+    imageCopied: "Изображение скопировано",
+    imageCopyFailed: "Не удалось скопировать изображение: {{reason}}",
+    imageAddToChat: "Добавить в поле чата",
+    imageAddingToChat: "Добавление изображения...",
+    imageAddFailed: "Не удалось добавить изображение: {{reason}}",
+    imageAddInvalid: "Данные изображения недоступны",
     diagram: {
       diagram: "Диаграмма",
       zoomIn: "Увеличить масштаб",
@@ -1331,6 +1347,8 @@ export const ru: TranslationResources = {
       terminalUnavailable: "Терминал больше недоступен",
       projectUnavailable: "Проект больше недоступен",
     },
+    usageHost: "Сервер квоты в боковой панели",
+    refreshUsage: "Обновить квоту текущего чата",
     statusGroupAccessibility: "Группа «{{label}}»",
     heartbeatCount_one: "Периодических сигналов: {{count}}",
     heartbeatCount_few: "Периодических сигналов: {{count}}",
@@ -1547,6 +1565,24 @@ export const ru: TranslationResources = {
     },
   },
   newWorkspace: {
+    defaults: {
+      modelsLoadFailed:
+        "Could not load host models: {{reason}}. Reselect the host or refresh to retry.",
+      noModels:
+        "No models are available on this host. Check provider configuration or choose another host.",
+      loading: "Loading workspace configuration…",
+      loadFailed: "Could not load project configuration: {{reason}}",
+      saveFailed: "Workspace created, but its project configuration could not be saved: {{reason}}",
+      hostUnavailable: "Host {{value}} is unavailable. Reconnect or choose a host.",
+      projectUnavailable:
+        "This project is unavailable on the selected host. Choose a host for this project.",
+      isolationUnavailable:
+        "The saved workspace isolation is unavailable. Choose an isolation mode.",
+      providerUnavailable: "Provider {{value}} is unavailable on this host. Choose a model.",
+      modelUnavailable: "Model {{value}} is unavailable on this host. Choose a model.",
+      modeUnavailable: "Permission mode {{value}} is unavailable. Choose a permission mode.",
+      thinkingUnavailable: "Thinking level {{value}} is unavailable. Choose a thinking level.",
+    },
     title: "Новое рабочее пространство",
     create: "Создать",
     isolation: {
@@ -1685,7 +1721,10 @@ export const ru: TranslationResources = {
       loadFailed: "Не удалось загрузить статус встроенного демона.",
     },
     updates: {
+      notificationOnly:
+        "Paseo Review только уведомляет об официальных выпусках. Для обновления объедините официальные изменения и заново соберите приложение.",
       status: {
+        officialReleaseAvailable: "Доступен официальный выпуск {{version}}.",
         checking: "Проверка обновлений приложения...",
         installing: "Установка обновления приложения...",
         downloadingVersionProgress: "Загрузка {{version}}... {{percent}}%",
@@ -1721,6 +1760,7 @@ export const ru: TranslationResources = {
       installError: "Не удалось установить обновление настольного приложения.",
       callout: {
         downloadingTitle: "Загрузка обновления",
+        officialReleaseTitle: "Новый официальный выпуск",
         installingTitle: "Установка обновления",
         failedTitle: "Обновление не выполнено",
         availableTitle: "Доступно обновление",
@@ -3866,6 +3906,9 @@ export const ru: TranslationResources = {
       metadata: {
         title: "Генерация метаданных",
         info: "Инструкции для этого проекта, добавляемые в промпты ИИ, с помощью которых Paseo генерирует метаданные. Используйте их, чтобы соблюдать принятые в команде правила именования веток, оформления коммитов и формата PR.",
+        titleRules: "Правила заголовка",
+        titleRulesPlaceholder:
+          "Используйте сокращение приложения | описание задачи. Например: tpsc | Исправить экспорт изображений. Оставьте пустым для правила по умолчанию.",
         branchName: "Названия веток",
         branchNamePlaceholder:
           "Добавляйте к веткам префиксы feat/ или fix/, а к личным веткам — mb/",

@@ -5,9 +5,72 @@ import {
   pruneFinalizedDraftRecords,
   toDraftInputIfReady,
   editDraftRecordText,
+  appendDraftImage,
   type DraftRecord,
   type DraftStoreState,
 } from "./state";
+
+describe("append a chat image to its draft", () => {
+  const metadata = {
+    id: "preview-original",
+    storageType: "web-indexeddb" as const,
+    storageKey: "preview-original",
+    mimeType: "image/png",
+    createdAt: 1,
+  };
+
+  it("creates an ordinary persistent image attachment", () => {
+    const record = appendDraftImage(undefined, metadata, 2);
+    expect(record).toMatchObject({
+      lifecycle: "active",
+      version: 1,
+      updatedAt: 2,
+      input: { text: "", attachments: [{ kind: "image", metadata }] },
+    });
+    expect(toDraftInputIfReady(record)).toEqual(record.input);
+  });
+
+  it("preserves the latest text and attachments, and does not change an existing image's comments", () => {
+    const first = appendDraftImage(undefined, metadata, 2);
+    first.input.text = "Text entered while image loading";
+    const image = first.input.attachments[0];
+    if (image.kind !== "image") throw new Error("Expected image");
+    image.comments = [{ id: "comment", text: "Keep this note", x: 0.3, y: 0.4 }];
+    expect(appendDraftImage(first, metadata, 3)).toBe(first);
+    const second = appendDraftImage(first, { ...metadata, id: "second", storageKey: "second" }, 4);
+    expect(second.input.text).toBe(first.input.text);
+    expect(second.input.attachments).toHaveLength(2);
+    expect(second.input.attachments[0]).toBe(image);
+    expect(second.version).toBe(2);
+    expect(first.input.attachments).toHaveLength(1);
+  });
+
+  it("starts a new draft after sending instead of resurrecting sent content", () => {
+    const previous = appendDraftImage(undefined, metadata, 2);
+    previous.input.text = "Already sent";
+    previous.lifecycle = "sent";
+    const next = appendDraftImage(previous, metadata, 3);
+    expect(next.input.text).toBe("");
+    expect(next.input.attachments).toHaveLength(1);
+    expect(next.lifecycle).toBe("active");
+  });
+
+  it("saves and replaces a review on the same image while preserving the latest draft", () => {
+    const first = appendDraftImage(undefined, metadata, 2);
+    first.input.text = "Keep the text I am writing";
+    const comments = [{ id: "note", text: "Move this button", x: 0.3, y: 0.4 }];
+    const reviewed = appendDraftImage(first, metadata, 3, comments);
+    expect(reviewed.input).toEqual({
+      text: first.input.text,
+      attachments: [{ kind: "image", metadata, comments }],
+    });
+    expect(reviewed.input.attachments).toHaveLength(1);
+    expect(appendDraftImage(reviewed, metadata, 4)).toBe(reviewed);
+    const cleared = appendDraftImage(reviewed, metadata, 5, []);
+    expect(cleared.input.attachments).toEqual([{ kind: "image", metadata, comments: [] }]);
+    expect(first.input.attachments[0]).not.toHaveProperty("comments");
+  });
+});
 
 describe("draft-store lifecycle", () => {
   it("edits text without invalidating attachment subscribers", () => {

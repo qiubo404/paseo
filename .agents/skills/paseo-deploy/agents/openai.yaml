@@ -1,0 +1,4 @@
+interface:
+  display_name: "Paseo 本机桌面版部署"
+  short_description: "部署本机桌面应用，保留当前版本并清除旧应用包、重复入口及构建任务残留"
+  default_prompt: "使用 $paseo-deploy 将当前修改部署到本机使用的桌面版本，验证生效后清理旧副本及本次构建和任务残留，只保留一个应用入口"

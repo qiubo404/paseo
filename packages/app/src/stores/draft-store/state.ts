@@ -1,3 +1,4 @@
+import { ImageReviewCommentsSchema, type ImageReviewComment } from "@/attachments/image-review";
 import {
   NEW_WORKSPACE_PICKER_ATTACHMENT_OWNER,
   type AttachmentMetadata,
@@ -31,6 +32,43 @@ export interface DraftRecord {
   lifecycle: DraftLifecycleState;
   updatedAt: number;
   version: number;
+}
+
+export function appendDraftImage(
+  record: DraftRecord | undefined,
+  metadata: AttachmentMetadata,
+  now: number,
+  comments?: ImageReviewComment[],
+  replaceImageId?: string,
+): DraftRecord {
+  const input = record?.lifecycle === "active" ? record.input : { text: "", attachments: [] };
+  const index = input.attachments.findIndex(
+    (attachment) =>
+      attachment.kind === "image" &&
+      (attachment.metadata.id === metadata.id || attachment.metadata.id === replaceImageId),
+  );
+  const previous = input.attachments[index];
+  if (
+    record &&
+    previous?.kind === "image" &&
+    previous.metadata.id === metadata.id &&
+    comments === undefined
+  )
+    return record;
+  const image: UserComposerAttachment = {
+    kind: "image",
+    metadata,
+    ...(comments !== undefined ? { comments } : {}),
+  };
+  const attachments = [...input.attachments];
+  if (index < 0) attachments.push(image);
+  else attachments[index] = { ...previous, ...image };
+  return {
+    input: { ...input, attachments },
+    lifecycle: "active",
+    updatedAt: now,
+    version: (record?.version ?? 0) + 1,
+  };
 }
 
 export function editDraftRecordText(
@@ -99,7 +137,11 @@ const ChangeRequestItemSchema = z.strictObject({
 export const UserComposerAttachmentSchema: z.ZodType<UserComposerAttachment> = z.discriminatedUnion(
   "kind",
   [
-    z.strictObject({ kind: z.literal("image"), metadata: AttachmentMetadataSchema }),
+    z.strictObject({
+      kind: z.literal("image"),
+      metadata: AttachmentMetadataSchema,
+      comments: ImageReviewCommentsSchema.optional(),
+    }),
     z.strictObject({ kind: z.literal("file"), attachment: UploadedFileSchema }),
     z.strictObject({
       kind: z.literal("workspace_file"),
@@ -177,6 +219,7 @@ export function normalizeComposerAttachment(
     return {
       kind: "image",
       metadata: normalizeAttachmentMetadata(attachment.metadata),
+      ...(attachment.comments ? { comments: attachment.comments } : {}),
     };
   }
   if (attachment.kind === "workspace_file") {

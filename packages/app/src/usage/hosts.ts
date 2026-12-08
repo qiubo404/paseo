@@ -8,7 +8,6 @@ import {
 import {
   isUsageHostPending,
   resolveUsageHostId,
-  resolveUsageModalHostId,
   type UsageHost,
   type UsageHostChoice,
 } from "./model";
@@ -43,8 +42,7 @@ export function useSidebarUsageHost(): { serverId: string | null; pending: boole
 }
 
 /**
- * The host the Usage modal shows, and the hosts to pick from. A pick
- * is saved on the device, so the sidebar Usage row and later visits show the same host.
+ * The sidebar summary's host and the reporting hosts available in Usage settings.
  */
 export function useUsageHostSelection(): {
   serverId: string | null;
@@ -54,7 +52,7 @@ export function useUsageHostSelection(): {
   const { updateSettings } = useAppSettings();
   const choice = useUsageHostChoice();
   const connectedHosts = useMemo(
-    () => choice.hosts.filter((host) => host.isConnected),
+    () => choice.hosts.filter((host) => host.isConnected && host.supportsUsage),
     [choice.hosts],
   );
   const select = useCallback(
@@ -63,7 +61,7 @@ export function useUsageHostSelection(): {
     },
     [updateSettings],
   );
-  return { serverId: resolveUsageModalHostId(choice), connectedHosts, select };
+  return { serverId: resolveUsageHostId(choice), connectedHosts, select };
 }
 
 /** The hosts to choose between, and which one is shown. */

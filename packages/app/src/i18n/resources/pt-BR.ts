@@ -206,6 +206,14 @@ export const ptBR: TranslationResources = {
       loadFailed: "Não foi possível carregar a fila",
       retry: "Tentar novamente",
     },
+    imageReview: {
+      ...en.composer.imageReview,
+      commentNumber: "Comentário {{number}}",
+      comment: "Adicionar comentário",
+      hint: "Clique para comentar. Arraste para mover e role para ampliar.",
+      delete: "Excluir",
+      done: "Concluído",
+    },
     attachments: {
       addImage: "Adicionar imagem",
       pasteImage: "Colar imagem",
@@ -358,6 +366,14 @@ export const ptBR: TranslationResources = {
     },
   },
   message: {
+    imageCopy: "Copiar imagem",
+    imageCopying: "Copiando imagem...",
+    imageCopied: "Imagem copiada",
+    imageCopyFailed: "Não foi possível copiar a imagem: {{reason}}",
+    imageAddToChat: "Adicionar ao chat",
+    imageAddingToChat: "Adicionando imagem...",
+    imageAddFailed: "Não foi possível adicionar a imagem: {{reason}}",
+    imageAddInvalid: "Os dados da imagem não estão disponíveis",
     diagram: {
       diagram: "Diagrama",
       zoomIn: "Aproximar",
@@ -1340,6 +1356,8 @@ export const ptBR: TranslationResources = {
       terminalUnavailable: "O terminal não está mais disponível",
       projectUnavailable: "O projeto não está mais disponível",
     },
+    usageHost: "Servidor de uso da barra lateral",
+    refreshUsage: "Atualizar uso da conversa atual",
     statusGroupAccessibility: "Grupo {{label}}",
     heartbeatCount_one: "{{count}} batimento",
     heartbeatCount_other: "{{count}} batimentos",
@@ -1554,6 +1572,24 @@ export const ptBR: TranslationResources = {
     },
   },
   newWorkspace: {
+    defaults: {
+      modelsLoadFailed:
+        "Could not load host models: {{reason}}. Reselect the host or refresh to retry.",
+      noModels:
+        "No models are available on this host. Check provider configuration or choose another host.",
+      loading: "Loading workspace configuration…",
+      loadFailed: "Could not load project configuration: {{reason}}",
+      saveFailed: "Workspace created, but its project configuration could not be saved: {{reason}}",
+      hostUnavailable: "Host {{value}} is unavailable. Reconnect or choose a host.",
+      projectUnavailable:
+        "This project is unavailable on the selected host. Choose a host for this project.",
+      isolationUnavailable:
+        "The saved workspace isolation is unavailable. Choose an isolation mode.",
+      providerUnavailable: "Provider {{value}} is unavailable on this host. Choose a model.",
+      modelUnavailable: "Model {{value}} is unavailable on this host. Choose a model.",
+      modeUnavailable: "Permission mode {{value}} is unavailable. Choose a permission mode.",
+      thinkingUnavailable: "Thinking level {{value}} is unavailable. Choose a thinking level.",
+    },
     title: "Novo workspace",
     create: "Criar",
     isolation: {
@@ -1691,7 +1727,10 @@ export const ptBR: TranslationResources = {
       loadFailed: "Não foi possível carregar o status do daemon desktop.",
     },
     updates: {
+      notificationOnly:
+        "O Paseo Review apenas avisa sobre versões oficiais. Integre as alterações oficiais e recompile este aplicativo personalizado.",
       status: {
+        officialReleaseAvailable: "A versão oficial {{version}} está disponível.",
         checking: "Verificando atualizações do app...",
         installing: "Instalando atualização do app...",
         downloadingVersionProgress: "Baixando {{version}}... {{percent}}%",
@@ -1726,6 +1765,7 @@ export const ptBR: TranslationResources = {
       installError: "Não foi possível instalar a atualização do app desktop.",
       callout: {
         downloadingTitle: "Baixando atualização",
+        officialReleaseTitle: "Nova versão oficial",
         installingTitle: "Instalando atualização",
         failedTitle: "Falha na atualização",
         availableTitle: "Atualização disponível",
@@ -3856,6 +3896,9 @@ export const ptBR: TranslationResources = {
       metadata: {
         title: "Geração de metadados",
         info: "Instruções específicas do projeto injetadas nos prompts de IA que o Paseo usa para gerar metadados. Use-as para aplicar convenções da sua equipe, como nomes de branch, estilo de commit ou formato de PR",
+        titleRules: "Regras do título",
+        titleRulesPlaceholder:
+          "Use abreviação do app | resumo da tarefa. Exemplo: tpsc | Corrigir exportação de imagens. Deixe em branco para usar a regra padrão.",
         branchName: "Nomes de branch",
         branchNamePlaceholder: "Prefixe branches com feat/ ou fix/, mb/ para branches pessoais",
         commitMessage: "Mensagens de commit",

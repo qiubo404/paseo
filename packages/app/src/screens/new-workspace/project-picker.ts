@@ -3,8 +3,10 @@ import type { ComboboxOption as ComboboxOptionType } from "@/components/ui/combo
 import { isWorkspaceArchivePending } from "@/contexts/session-workspace-upserts";
 import {
   filterWorkspaceProjectsForHost,
+  canCreateWorkspaceForHostProject,
   getHostProjectSourceDirectory,
   resolveInitialWorkspaceProject,
+  resolveHostProjectCandidate,
   type HostProjectListItem,
 } from "@/projects/host-projects";
 import {
@@ -37,6 +39,7 @@ interface NewWorkspaceProjectPickerState {
   selectedProjectOptionId: string;
   projectTriggerLabel: string;
   handleSelectProjectOption: (id: string) => void;
+  retainSelectedProject: () => void;
 }
 
 function projectOptionId(projectId: string): string {
@@ -94,17 +97,24 @@ export function useNewWorkspaceProjectPicker({
       filterWorkspaceProjectsForHost({ projects, serverId: selectedServerId, allowAllProjects }),
     [allowAllProjects, projects, selectedServerId],
   );
-  const initialProject = useMemo(
-    () =>
-      resolveInitialWorkspaceProject({
-        routeProject,
-        lastActiveProject,
-        projects: selectableProjects,
-        serverId: selectedServerId,
-        allowAllProjects,
-      }),
-    [allowAllProjects, lastActiveProject, routeProject, selectableProjects, selectedServerId],
-  );
+  const initialProject = useMemo(() => {
+    const preferred = routeProject ?? lastActiveProject;
+    if (preferred)
+      return (
+        resolveHostProjectCandidate({
+          candidate: preferred,
+          projects: selectableProjects,
+          serverId: selectedServerId,
+        }) ?? preferred
+      );
+    return resolveInitialWorkspaceProject({
+      routeProject,
+      lastActiveProject,
+      projects: selectableProjects,
+      serverId: selectedServerId,
+      allowAllProjects,
+    });
+  }, [allowAllProjects, lastActiveProject, routeProject, selectableProjects, selectedServerId]);
 
   const selectionContextKey = createProjectSelectionContextKey({
     selectedServerId,
@@ -182,9 +192,34 @@ export function useNewWorkspaceProjectPicker({
     [allowAllProjects, manualSelectionContextKey, projectByOptionId],
   );
 
+  const retainSelectedProject = useCallback(() => {
+    if (!selectedProject) return;
+    setProjectSelection({
+      contextKey: manualSelectionContextKey,
+      project: selectedProject,
+      originProject: selectedProject,
+      source: "manual",
+    });
+  }, [manualSelectionContextKey, selectedProject]);
+  const currentProject = selectedProject
+    ? resolveHostProjectCandidate({
+        candidate: selectedProject,
+        projects: selectableProjects,
+        serverId: selectedServerId,
+      })
+    : null;
+  const projectAvailable =
+    selectedProject &&
+    Boolean(currentProject || shouldPreserveMissingProject(selectedProject)) &&
+    canCreateWorkspaceForHostProject({
+      project: selectedProject,
+      serverId: selectedServerId,
+      allowAllProjects,
+    });
+
   return {
     selectedProject,
-    selectedSourceDirectory: selectedProject
+    selectedSourceDirectory: projectAvailable
       ? getHostProjectSourceDirectory(selectedProject, selectedServerId)
       : null,
     projectPickerOptions,
@@ -192,5 +227,6 @@ export function useNewWorkspaceProjectPicker({
     selectedProjectOptionId: selectedProject ? projectOptionId(selectedProject.viewKey) : "",
     projectTriggerLabel: selectedProject?.projectName ?? "Choose project",
     handleSelectProjectOption,
+    retainSelectedProject,
   };
 }

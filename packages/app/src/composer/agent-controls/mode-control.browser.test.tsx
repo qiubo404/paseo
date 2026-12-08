@@ -13,7 +13,7 @@ afterEach(cleanup);
 const MODES: AgentMode[] = [
   { id: "default", label: "Default" },
   { id: "plan", label: "Plan" },
-  { id: "bypass", label: "Bypass" },
+  { id: "bypassPermissions", label: "Bypass" },
 ];
 
 let core: CoreRegistries | null = null;
@@ -72,7 +72,7 @@ describe("useAgentModeCycleShortcut", () => {
   it("cycles to the next mode without a Mode control on screen", () => {
     const onSelectMode = renderComposer({ selectedModeId: "plan" });
     expect(cycleMode()).toBe(true);
-    expect(onSelectMode).toHaveBeenCalledWith("bypass");
+    expect(onSelectMode).toHaveBeenCalledWith("bypassPermissions");
   });
 
   it("leaves the shortcut to the composer that takes input", () => {

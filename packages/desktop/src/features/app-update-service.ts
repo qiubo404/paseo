@@ -18,6 +18,7 @@ export interface AppUpdateDownloadProgress {
 }
 
 export interface AppUpdateCheckResult {
+  notificationOnly?: boolean;
   hasUpdate: boolean;
   readyToInstall: boolean;
   downloading: boolean;

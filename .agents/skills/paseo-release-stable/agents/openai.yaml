@@ -1,0 +1,4 @@
+interface:
+  display_name: "Paseo 正式版发布"
+  short_description: "按 Paseo 正式版发布或 Beta 转正流程完成发布并核对清单"
+  default_prompt: "使用 $paseo-release-stable 按 Paseo 正式版发布或 Beta 转正流程执行并验证发布结果"

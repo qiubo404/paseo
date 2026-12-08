@@ -24,12 +24,12 @@ If `agy` is outside your daemon PATH, use a [command override](/docs/custom-prov
 
 Paseo connects to `agy acp` and shows the permission modes that the CLI provides. **Full access** is the default mode.
 
-| Mode         | Effect                                                                                                                  |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| Full access  | Paseo approves tool requests that offer a single **Allow once** action. Antigravity still enforces its own tool policy. |
-| Default      | Paseo shows approval requests for edits and commands that Antigravity policy requires you to approve.                   |
-| Accept edits | Antigravity approves workspace edits automatically and still asks about commands that require approval.                 |
-| Plan         | Antigravity plans before it acts.                                                                                       |
+| Mode         | Effect                                                                                                                     |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| Full access  | Paseo approves tool requests that offer a single **Allow once** action. Antigravity still enforces its own tool policy.    |
+| Default      | Paseo shows approval requests for edits and commands that Antigravity policy requires you to approve.                      |
+| Accept edits | Antigravity approves workspace edits automatically and still asks about commands that require approval.                    |
+| Plan         | Antigravity plans before it acts. Paseo automatically approves ordinary tool requests with a single **Allow once** action. |
 
 Finish or stop the current turn before you switch to or from **Full access**.
 

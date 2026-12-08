@@ -39,13 +39,15 @@ export function useDraftProviderOptions(input: {
     thinkingOptionId,
     initialOptions,
   } = input;
-  const [model] = useState(() =>
-    openDraftOptions({ provider, seed: initialOptions, currentProvider: getProvider }),
-  );
+  const { preferences, updatePreferences, scopeKey } = useFormPreferences();
+  const createModel = () =>
+    openDraftOptions({ provider, seed: initialOptions, currentProvider: getProvider });
+  const [scoped, setScoped] = useState(() => ({ key: scopeKey, model: createModel() }));
+  if (scoped.key !== scopeKey) setScoped({ key: scopeKey, model: createModel() });
+  const model = scoped.model;
   const state = useSyncExternalStore(model.subscribe, model.getState, model.getState);
   const client = useHostRuntimeClient(serverId ?? "");
   const isConnected = useHostRuntimeIsConnected(serverId ?? "");
-  const { preferences, updatePreferences } = useFormPreferences();
   const normalizedCwd = cwd?.trim() || "";
   const persisted = preferences.providerPreferences?.[provider ?? ""]?.options;
 
