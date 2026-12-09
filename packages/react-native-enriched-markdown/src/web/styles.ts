@@ -429,7 +429,10 @@ function tableStyle(style: MarkdownStyleInternal): CSSProperties {
     fontWeight: normalizeFontWeight(table.fontWeight),
     color: table.color,
     lineHeight: `${table.lineHeight}px`,
-    border: `${table.borderWidth}px solid ${table.borderColor}`,
+    // Under border-collapse: collapse, border-style: hidden suppresses the outer
+    // perimeter while keeping interior cell gridlines, so the rounded border on
+    // tableWrapper renders cleanly without double borders or clipped corners.
+    ...(table.borderWidth > 0 ? { borderStyle: 'hidden' } : undefined),
   };
 }
 
@@ -503,20 +506,25 @@ function tableWrapperStyle(style: MarkdownStyleInternal): CSSProperties {
   const alignment: CSSProperties = table.align
     ? {
         width: 'fit-content',
-        maxWidth: '100%',
         marginLeft: table.align === 'left' ? 0 : 'auto',
         marginRight: table.align === 'right' ? 0 : 'auto',
       }
-    : {};
+    : { width: '100%' };
   return {
     overflowX: 'auto',
     overflowY: 'hidden',
+    maxWidth: '100%',
+    minWidth: 0,
+    boxSizing: 'border-box',
     marginTop: table.marginTop,
     marginBottom: table.marginBottom,
     ...alignment,
-    // borderRadius must live on the wrapper, not the <table> — border-collapse:
-    // collapse causes browsers to ignore border-radius on the table element itself.
+    // borderRadius and outer border live on the wrapper, not the <table> —
+    // border-collapse: collapse causes browsers to ignore border-radius on <table>.
     borderRadius: table.borderRadius,
+    ...(table.borderWidth > 0
+      ? { border: `${table.borderWidth}px solid ${table.borderColor}` }
+      : undefined),
   };
 }
 
@@ -526,6 +534,7 @@ function tableHeaderCellStyle(
 ): CSSProperties {
   const table = style.table;
   return {
+    boxSizing: 'border-box',
     backgroundColor: table.headerBackgroundColor,
     color: table.headerTextColor,
     fontFamily:
@@ -535,6 +544,8 @@ function tableHeaderCellStyle(
     padding: `${table.cellPaddingVertical}px ${table.cellPaddingHorizontal}px`,
     border: `${table.borderWidth}px solid ${table.borderColor}`,
     textAlign: resolveColumnAlign(align),
+    verticalAlign: 'middle',
+    overflowWrap: 'break-word',
   };
 }
 
@@ -544,9 +555,12 @@ function tableCellStyle(
 ): CSSProperties {
   const table = style.table;
   return {
+    boxSizing: 'border-box',
     padding: `${table.cellPaddingVertical}px ${table.cellPaddingHorizontal}px`,
     border: `${table.borderWidth}px solid ${table.borderColor}`,
     textAlign: resolveColumnAlign(align),
+    verticalAlign: 'top',
+    overflowWrap: 'break-word',
   };
 }
 

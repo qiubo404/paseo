@@ -392,7 +392,12 @@ function tableStyle(style) {
     fontWeight: normalizeFontWeight(table.fontWeight),
     color: table.color,
     lineHeight: `${table.lineHeight}px`,
-    border: `${table.borderWidth}px solid ${table.borderColor}`
+    // Under border-collapse: collapse, border-style: hidden suppresses the outer
+    // perimeter while keeping interior cell gridlines, so the rounded border on
+    // tableWrapper renders cleanly without double borders or clipped corners.
+    ...(table.borderWidth > 0 ? {
+      borderStyle: 'hidden'
+    } : undefined)
   };
 }
 export function listItemStyle(style, isTask, isFirstChild) {
@@ -451,39 +456,52 @@ function tableWrapperStyle(style) {
   const table = style.table;
   const alignment = table.align ? {
     width: 'fit-content',
-    maxWidth: '100%',
     marginLeft: table.align === 'left' ? 0 : 'auto',
     marginRight: table.align === 'right' ? 0 : 'auto'
-  } : {};
+  } : {
+    width: '100%'
+  };
   return {
     overflowX: 'auto',
     overflowY: 'hidden',
+    maxWidth: '100%',
+    minWidth: 0,
+    boxSizing: 'border-box',
     marginTop: table.marginTop,
     marginBottom: table.marginBottom,
     ...alignment,
-    // borderRadius must live on the wrapper, not the <table> — border-collapse:
-    // collapse causes browsers to ignore border-radius on the table element itself.
-    borderRadius: table.borderRadius
+    // borderRadius and outer border live on the wrapper, not the <table> —
+    // border-collapse: collapse causes browsers to ignore border-radius on <table>.
+    borderRadius: table.borderRadius,
+    ...(table.borderWidth > 0 ? {
+      border: `${table.borderWidth}px solid ${table.borderColor}`
+    } : undefined)
   };
 }
 function tableHeaderCellStyle(style, align) {
   const table = style.table;
   return {
+    boxSizing: 'border-box',
     backgroundColor: table.headerBackgroundColor,
     color: table.headerTextColor,
     fontFamily: normalizeFontFamily(table.headerFontFamily) ?? normalizeFontFamily(table.fontFamily),
     fontWeight: 'bold',
     padding: `${table.cellPaddingVertical}px ${table.cellPaddingHorizontal}px`,
     border: `${table.borderWidth}px solid ${table.borderColor}`,
-    textAlign: resolveColumnAlign(align)
+    textAlign: resolveColumnAlign(align),
+    verticalAlign: 'middle',
+    overflowWrap: 'break-word'
   };
 }
 function tableCellStyle(style, align) {
   const table = style.table;
   return {
+    boxSizing: 'border-box',
     padding: `${table.cellPaddingVertical}px ${table.cellPaddingHorizontal}px`,
     border: `${table.borderWidth}px solid ${table.borderColor}`,
-    textAlign: resolveColumnAlign(align)
+    textAlign: resolveColumnAlign(align),
+    verticalAlign: 'top',
+    overflowWrap: 'break-word'
   };
 }
 export const parseErrorFallbackStyle = {
