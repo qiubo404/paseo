@@ -1,10 +1,12 @@
 import type { Page } from "@playwright/test";
 import type { SessionInboundMessage } from "@getpaseo/protocol/messages";
 import { createReadStream } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { delayFileReadResponse } from "../support/helpers/file-read-gate";
 import { loadSessionMessageReaders } from "../support/helpers/new-workspace";
+import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
+import { createWsFrameAssembler } from "../support/helpers/ws-frames";
 import {
   expectCompletedDiagram,
   openDiagramFullscreen,
@@ -163,15 +165,13 @@ test("right-click adds the displayed assistant snapshot without replacing text o
   await closeImageLightbox(page);
   await page.getByRole("textbox", { name: "Message agent..." }).first().press("Enter");
   await expect.poll(() => sent.length).toBe(1);
-  expect(sent[0].images).toEqual([
-    expect.objectContaining({
-      data: Buffer.from(original).toString("base64"),
-      mimeType: "image/png",
-    }),
-  ]);
   expect(sent[0].attachments).toEqual([
     expect.objectContaining({ type: "text", text: expect.stringContaining("保留这个截图批注") }),
+    expect.objectContaining({ type: "uploaded_file", role: "image", mimeType: "image/png" }),
   ]);
+  const upload = sent[0].attachments?.[1];
+  if (upload?.type !== "uploaded_file") throw new Error("Missing uploaded review image");
+  expect(await readFile(upload.path)).toEqual(Buffer.from(original));
   await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(0);
   await workspace.client.waitForFinish(agent.id, 30_000);
 });
@@ -633,6 +633,142 @@ async function withPendingWorkspaceImage(
 }
 
 type SelectionProofWindow = Window & { __lateImageSelection?: { start: Node; end: Node } };
+
+function extractFileExplorerPayload(
+  text: string,
+  targetPath: string,
+): { type?: unknown; ifRevision?: unknown; notModified?: unknown; revision?: unknown } | null {
+  try {
+    const parsed = JSON.parse(text) as {
+      type?: unknown;
+      message?: Record<string, unknown>;
+      payload?: Record<string, unknown>;
+    } & Record<string, unknown>;
+    const msg: Record<string, unknown> =
+      parsed.type === "session" && parsed.message && typeof parsed.message === "object"
+        ? parsed.message
+        : parsed;
+    const fields: Record<string, unknown> =
+      msg.payload && typeof msg.payload === "object"
+        ? (msg.payload as Record<string, unknown>)
+        : msg;
+    if (
+      (msg.type === "file_explorer_request" || msg.type === "file_explorer_response") &&
+      fields.mode === "file" &&
+      fields.path === targetPath
+    ) {
+      return {
+        type: msg.type,
+        ifRevision: fields.ifRevision,
+        notModified: fields.notModified,
+        revision: fields.revision,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function observeWorkspaceFileReads(page: Page, targetPath: string) {
+  const requests: Array<{ ifRevision?: string }> = [];
+  const responses: Array<{ notModified?: boolean; revision?: string }> = [];
+  let binaryFrames = 0;
+
+  await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
+    const server = ws.connectToServer();
+    const assembleInbound = createWsFrameAssembler();
+    const assembleOutbound = createWsFrameAssembler();
+    server.onMessage((message) => {
+      const assembled = assembleInbound(message);
+      if (assembled?.binary) {
+        binaryFrames += 1;
+      } else if (assembled?.text) {
+        const payload = extractFileExplorerPayload(assembled.text, targetPath);
+        if (payload?.type === "file_explorer_response") {
+          responses.push({
+            notModified: payload.notModified === true ? true : undefined,
+            revision: typeof payload.revision === "string" ? payload.revision : undefined,
+          });
+        }
+      }
+      ws.send(message);
+    });
+    ws.onMessage((message) => {
+      const assembled = assembleOutbound(message);
+      if (assembled?.text) {
+        const payload = extractFileExplorerPayload(assembled.text, targetPath);
+        if (payload?.type === "file_explorer_request") {
+          requests.push({
+            ifRevision: typeof payload.ifRevision === "string" ? payload.ifRevision : undefined,
+          });
+        }
+      }
+      server.send(message);
+    });
+  });
+
+  return {
+    requests,
+    responses,
+    getBinaryFrames: () => binaryFrames,
+  };
+}
+
+test("reloading or updating a workspace screenshot revalidates via ifRevision and skips unchanged bytes", async ({
+  imageWorkspace: workspace,
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await mkdir(path.join(workspace.repoPath, "shots"), { recursive: true });
+  const initialImage = await createSmallAssistantPng(workspace, {
+    alt: "Revalidated screenshot",
+    fileName: "shots/revalidated.png",
+    width: 4,
+    height: 4,
+  });
+  const imageAgent = await createSettledMockAgent(workspace, "Reload conditional cache timeline");
+  const otherAgent = await createSettledMockAgent(workspace, "Other reload tab timeline");
+  await emitSettledAssistantImage(workspace.client, imageAgent, initialImage);
+
+  const wire = await observeWorkspaceFileReads(page, initialImage.relativePath);
+  await openExistingImageAgentTabs(page, { imageAgent, otherAgent });
+  await expectAssistantImageRendered(page, initialImage);
+
+  expect(wire.requests).toEqual([{ ifRevision: undefined }]);
+  const binaryAfterInitialLoad = wire.getBinaryFrames();
+  expect(binaryAfterInitialLoad).toBeGreaterThan(0);
+
+  // Tab switch must reuse in-memory cache with zero wire traffic.
+  await switchAwayAndBackWithoutImageInstability(page, {
+    image: initialImage,
+    imageAgent,
+    otherAgent,
+  });
+  expect(wire.requests).toHaveLength(1);
+  expect(wire.getBinaryFrames()).toBe(binaryAfterInitialLoad);
+
+  // Full page reload must send ifRevision and get notModified with zero new binary frames.
+  await page.reload();
+  await expectAssistantImageRendered(page, initialImage);
+  expect(wire.requests).toHaveLength(2);
+  expect(wire.requests[1]?.ifRevision).toBeTruthy();
+  expect(wire.responses.some((entry) => entry.notModified === true)).toBe(true);
+  expect(wire.getBinaryFrames()).toBe(binaryAfterInitialLoad);
+
+  // Modifying the PNG on disk and citing it again misses ifRevision and transfers fresh bytes.
+  const updatedImage = await createSmallAssistantPng(workspace, {
+    alt: "Updated screenshot",
+    fileName: "shots/revalidated.png",
+    width: 8,
+    height: 6,
+  });
+  await emitSettledAssistantImage(workspace.client, imageAgent, updatedImage);
+  await expectAssistantImageRendered(page, updatedImage);
+  expect(wire.requests).toHaveLength(3);
+  expect(wire.requests[2]?.ifRevision).toBe(wire.requests[1]?.ifRevision);
+  expect(wire.getBinaryFrames()).toBeGreaterThan(binaryAfterInitialLoad);
+});
 
 async function selectImageFixtureParagraphs(page: Page): Promise<string> {
   const message = page.getByTestId("assistant-message");

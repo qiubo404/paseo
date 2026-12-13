@@ -184,7 +184,6 @@ test.describe("Usage item", () => {
 
       await page.setViewportSize(COMPACT);
       await openCompactSidebar(page);
-      await openPhoneMoreSheet(page);
       await expectPinnedUsage(page, ["67% 2h 13m", "21% 3d 7h 58m"]);
       await expectPinnedUsageFits(page);
       await qaScreenshot(page, "reset-countdown-compact", { kind: "footer" });
@@ -254,7 +253,6 @@ test.describe("Usage item", () => {
 
     await openCompactSidebar(page);
     await expect(page.getByTestId("agent-list-backdrop")).toBeVisible();
-    await openPhoneMoreSheet(page);
     await expectPinnedUsage(page, ["47% 5h"]);
     usedPct = 53;
     await page.clock.fastForward(5 * 60_000);
@@ -290,7 +288,9 @@ test.describe("Usage item", () => {
     await expect(page.getByTestId("usage-card").getByText("31% used")).toBeVisible();
   });
 
-  test("phone More sheet Usage row opens Usage as a sheet", async ({ page }) => {
+  test("phone Usage lives in More when summary is off, and in the sidebar without duplication when on", async ({
+    page,
+  }) => {
     await page.setViewportSize(COMPACT);
     await installUsageReportsFixture(page, {
       lists: [() => claudeAndCodexReports(USAGE_NOW.getTime())],
@@ -300,7 +300,7 @@ test.describe("Usage item", () => {
     await openCompactSidebar(page);
     const startingUrl = page.url();
 
-    await test.step("More's Usage row opens a sheet without leaving the current screen", async () => {
+    await test.step("with summary off, More's Usage row opens a sheet without leaving the current screen", async () => {
       await openUsageFromPhoneMore(page);
       await expect(usageModal(page).getByText("Claude", { exact: true })).toBeVisible();
       await expect(page).toHaveURL(startingUrl);
@@ -309,14 +309,24 @@ test.describe("Usage item", () => {
       await closeUsageFromBackdrop(page);
     });
 
-    await test.step("with summary enabled, More shows live numbers and opens the same sheet", async () => {
-      await openPhoneMoreSheet(page);
+    await test.step("with summary enabled, the sidebar strip shows live numbers and More omits Usage", async () => {
       await expectPinnedUsage(page, [
         "31% 1d 0h 30m",
         "54% 1d 0h 30m",
         "7% 1d 0h 30m",
         "12% 1d 0h 30m",
       ]);
+      await openPhoneMoreSheet(page);
+      await expect(
+        page.getByTestId("sidebar-more-sheet-content").getByTestId("sidebar-usage"),
+      ).toHaveCount(0);
+      await expect(
+        page.getByTestId("sidebar-more-sheet-content").getByTestId("sidebar-usage-icon"),
+      ).toHaveCount(0);
+      await page
+        .getByRole("button", { name: "Bottom sheet backdrop" })
+        .first()
+        .click({ position: { x: 12, y: 12 } });
       await openUsageFromItem(page);
       await expect(usageModal(page).getByText("Codex", { exact: true })).toBeVisible();
       await expect(page).toHaveURL(startingUrl);
@@ -324,10 +334,9 @@ test.describe("Usage item", () => {
       await closeUsageFromBackdrop(page);
     });
 
-    await test.step("reopening More after closing Usage keeps the live summary", async () => {
+    await test.step("reopening the sidebar after closing Usage keeps the live summary", async () => {
       await closeCompactSidebar(page);
       await openCompactSidebar(page);
-      await openPhoneMoreSheet(page);
       await expectPinnedUsage(page, [
         "31% 1d 0h 30m",
         "54% 1d 0h 30m",
@@ -389,7 +398,6 @@ test.describe("Usage item", () => {
       viewport: COMPACT,
       showSidebar: async (page: Page) => {
         await openCompactSidebar(page);
-        await openPhoneMoreSheet(page);
       },
     },
   };
@@ -445,12 +453,10 @@ test.describe("Usage item", () => {
       await openSidebarNavSettings(page);
       await expectFooterItemSetting(page, "usage", true);
       await qaScreenshot(page, "desktop-settings-sidebar-footer");
-      // On a phone the listTop place is removed and Usage summary lives at the top of More.
       await page.setViewportSize(COMPACT);
       await expect(page.getByTestId("sidebar-nav-section-listTop")).toHaveCount(0);
       await gotoAppShell(page);
       await openCompactSidebar(page);
-      await openPhoneMoreSheet(page);
       await expectPinnedUsage(page, [
         "31% 1d 0h 30m",
         "54% 1d 0h 30m",
@@ -517,7 +523,6 @@ test.describe("Usage item", () => {
       await closeUsage(page);
       await page.setViewportSize(COMPACT);
       await openCompactSidebar(page);
-      await openPhoneMoreSheet(page);
       await expect(usageItem(page)).toBeInViewport();
       await expectPinnedUsage(page, ["69% 1d 0h 30m", "88% 1d 0h 30m"]);
       await qaScreenshot(page, "compact-footer");
@@ -656,7 +661,7 @@ test("the Usage item holds its place from the first frame while reports load", a
   });
 });
 
-test("on a phone the More sheet Usage row says it is loading, then shows the summary", async ({
+test("on a phone the sidebar Usage strip shows loading, then transitions to the summary with 0px shift", async ({
   page,
 }) => {
   const reports = heldReports(claudeAndCodexReports());
@@ -664,17 +669,23 @@ test("on a phone the More sheet Usage row says it is loading, then shows the sum
   await page.setViewportSize(COMPACT);
   await gotoAppShell(page);
   await openCompactSidebar(page);
-  await openPhoneMoreSheet(page);
 
-  await test.step("while reports load, the line says so", async () => {
+  const workspacesHeader = page
+    .locator('[data-testid="sidebar-workspaces-section-header"]:visible')
+    .first();
+  const loadingHeaderTop = (await workspacesHeader.boundingBox())!.y;
+
+  await test.step("while reports load, the strip shows the loading placeholder", async () => {
     await expectUsageItemLoading(page);
   });
 
-  await test.step("once every report is in, the summary replaces it", async () => {
+  await test.step("once every report is in, the summary replaces it without shifting Workspaces", async () => {
     reports.release();
     await expectPinnedUsage(page, [/^31%/, /^54%/, /^7%/, /^12%/]);
     await expect(usageItem(page)).not.toHaveAttribute("aria-busy", "true");
-    await expect(usageItem(page).getByText("Loading usage...", { exact: true })).toHaveCount(0);
+    await expect(usageItem(page).getByTestId("sidebar-usage-skeleton")).toHaveCount(0);
+    const loadedHeaderTop = (await workspacesHeader.boundingBox())!.y;
+    expect(loadedHeaderTop).toBe(loadingHeaderTop);
   });
 
   await test.step("the summary opens Usage as a sheet", async () => {
@@ -1212,7 +1223,6 @@ test("hiding and showing the sidebar preserves the five-minute poll schedule and
   await expect(usageItem(page)).toHaveCount(0);
   await page.clock.fastForward(15_000);
   await openCompactSidebar(page);
-  await openPhoneMoreSheet(page);
   await expectPinnedUsage(page, ["31% 5h"]);
   expect(usage.listRequests()).toEqual(initialRequests);
 
