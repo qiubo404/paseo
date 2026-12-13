@@ -55,6 +55,10 @@ import {
 const WIDE_VIEWPORT = { width: 1440, height: 900 };
 const LOADED_TURNS = 16;
 
+function attachDesktopHost() {
+  window.paseoDesktop = { platform: "darwin" };
+}
+
 test.describe("desktop chat outline", () => {
   test("keeps the prompt marked while reading split Markdown blocks and after completion", async ({
     page,
@@ -253,6 +257,16 @@ test.describe("desktop chat outline", () => {
       await scrollTimelineToNewestLoadedEdge(page);
       await expectTimelinePromptVisible(page, agent.newestPrompt);
       await expectActiveChatOutlinePromptMovedFrom(page, 4);
+    });
+
+    test("Electron leaves the text clear when reading earlier messages", async ({ page }) => {
+      await page.evaluate(attachDesktopHost);
+      await clickChatOutlineRowEdge(page, 4);
+      await expectTimelinePromptLandedBelowTop(page, agent.prompts[3]);
+      await expectActiveChatOutlinePrompt(page, 4);
+      await expect(page.getByTestId("scroll-to-bottom-button")).toHaveCount(0);
+      await clickChatOutlineRowEdge(page, LOADED_TURNS);
+      await expectTimelineAtMaximumScrollWithPromptVisible(page, agent.newestPrompt);
     });
 
     test("clamps the newest prompt at maximum scroll while keeping it visible", async ({
