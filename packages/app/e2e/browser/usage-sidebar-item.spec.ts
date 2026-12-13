@@ -291,6 +291,8 @@ test.describe("Usage item", () => {
   test("phone Usage lives in More when summary is off, and in the sidebar without duplication when on", async ({
     page,
   }) => {
+    // Let the clock advance through nested sheet animations, within the same countdown minute.
+    await page.clock.setSystemTime(new Date(USAGE_NOW.getTime() - 30_000));
     await page.setViewportSize(COMPACT);
     await installUsageReportsFixture(page, {
       lists: [() => claudeAndCodexReports(USAGE_NOW.getTime())],
@@ -298,12 +300,15 @@ test.describe("Usage item", () => {
     await seedSidebarFooterPreferences(page, [{ key: "usage", visible: false }]);
     await gotoAppShell(page);
     await openCompactSidebar(page);
+    await expect(page.getByTestId("sidebar-search")).toBeInViewport({ ratio: 1 });
     const startingUrl = page.url();
 
     await test.step("with summary off, More's Usage row opens a sheet without leaving the current screen", async () => {
       await openUsageFromPhoneMore(page);
       await expect(usageModal(page).getByText("Claude", { exact: true })).toBeVisible();
       await expect(page).toHaveURL(startingUrl);
+      // Let Usage finish sliding in before opening a second sheet over it.
+      await waitForSettledPosition(usageModal(page));
       await qaScreenshot(page, "compact-usage-icon-sheet");
       await setSummaryInSidebar(page, true);
       await closeUsageFromBackdrop(page);
