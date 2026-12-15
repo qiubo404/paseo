@@ -118,13 +118,22 @@ function DesktopCombinedModelSelector({
 }: CombinedModelSelectorProps) {
   const anchorRef = useRef<View>(null);
   const [isOpen, setIsOpen] = useState(false);
+  const [browseAll, setBrowseAll] = useState(false);
+  const handleBrowseAll = useCallback(() => setBrowseAll(true), []);
+  const claude =
+    toolbar && selectedProvider === "claude" && !browseAll
+      ? providers.find((provider) => provider.id === "claude")
+      : undefined;
+  const visibleProviders = useMemo(() => (claude ? [claude] : providers), [claude, providers]);
   const labels = useSelectedModelLabels({ providers, selectedProvider, selectedModel, isLoading });
 
   const handleOpenChange = useCallback(
     (open: boolean) => {
       setIsOpen(open);
-      if (open) onOpen?.();
-      else onClose?.();
+      if (open) {
+        setBrowseAll(false);
+        onOpen?.();
+      } else onClose?.();
     },
     [onClose, onOpen],
   );
@@ -168,10 +177,15 @@ function DesktopCombinedModelSelector({
         onOpenChange={handleOpenChange}
         anchorRef={anchorRef}
         desktopPlacement={desktopPlacement}
-        providers={providers}
+        providers={visibleProviders}
+        onBrowseAll={
+          claude && (providers.length > 1 || profiles !== null) ? handleBrowseAll : undefined
+        }
+        browseProfiles={profiles !== null}
+        browseProviders={providers.length > 1}
         selectedProvider={selectedProvider}
         selectedModel={selectedModel}
-        profiles={profiles}
+        profiles={claude ? null : profiles}
         serverId={serverId}
         onSelect={actions.handleSelect}
         onApplyProfile={actions.handleApplyProfile}

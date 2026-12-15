@@ -72,6 +72,7 @@ interface CreatePaseoWorktreeWorkflowDependencies extends CreatePaseoWorktreeInB
   autoNameWorkspaceBranchForFirstAgent: (input: {
     workspace: PersistedWorkspaceRecord;
     firstAgentContext: FirstAgentContext;
+    preserveTitle?: boolean;
   }) => void;
   startWorkspaceSetup?: (workspaceId: string, operation: WorkspaceSetupOperation) => void;
   assertWorkspaceAutomationAllowed?: (workspaceId: string) => Promise<void>;
@@ -367,9 +368,11 @@ export async function createPaseoWorktreeWorkflow(
 
   setTimeout(() => {
     if (input.firstAgentContext) {
+      const preserveTitle = Boolean(input.title?.trim());
       dependencies.autoNameWorkspaceBranchForFirstAgent({
         workspace,
         firstAgentContext: input.firstAgentContext,
+        ...(preserveTitle ? { preserveTitle: true } : {}),
       });
     }
     void dependencies.warmWorkspaceGitData(workspace).catch((error) => {

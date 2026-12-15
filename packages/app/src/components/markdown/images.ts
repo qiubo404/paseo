@@ -55,6 +55,54 @@ export interface MarkdownImageContext {
   itemTimestampMs?: number;
 }
 
+function markdownAcquisition(
+  source: string,
+  context: MarkdownImageContext,
+  occurrenceKey: string,
+  itemTimestampMs?: number,
+) {
+  const resolved = resolveMarkdownPreviewImageSource({
+    source,
+    markdownPath: context.filePath ?? "",
+    workspaceRoot: context.workspaceRoot,
+  });
+  return createAssistantImageFileAcquisition({
+    port: context.client
+      ? {
+          readFileConditional: (cwd, path, readOptions) =>
+            context.client!.readFileConditional(cwd, path, readOptions),
+          persist: persistAttachmentFromBytes,
+        }
+      : null,
+    resolution: resolved
+      ? resolveAssistantImageSource({ source: resolved, workspaceRoot: context.workspaceRoot })
+      : null,
+    serverId: context.serverId,
+    occurrenceKey,
+    itemTimestampMs,
+    unavailableMessage: "Image unavailable",
+  });
+}
+
+async function resolvePreview(acquisition: NonNullable<ReturnType<typeof markdownAcquisition>>) {
+  const { attachment, preDecoded } = await acquisition.locate();
+  const uri = await resolveAttachmentPreviewUrl(attachment);
+  return { attachment, uri, preDecoded };
+}
+
+export function markdownGalleryLoader(
+  source: string,
+  context: MarkdownImageContext,
+  occurrenceKey: string,
+) {
+  const acquisition = markdownAcquisition(source, context, occurrenceKey, context.itemTimestampMs);
+  if (!acquisition) return null;
+  return async () => {
+    const result = await urls.acquire(acquisition.key, () => resolvePreview(acquisition));
+    return result.attachment;
+  };
+}
+
 export function useMarkdownSource(
   text: string,
   context: MarkdownImageContext,
@@ -97,27 +145,7 @@ export function useMarkdownSource(
   const sources = [...new Set(prepared.images.map((image) => image.source))];
   const acquisitions = sources.map((source) => {
     if (httpsOnly) return null;
-    const resolved = resolveMarkdownPreviewImageSource({
-      source,
-      markdownPath: context.filePath ?? "",
-      workspaceRoot: context.workspaceRoot,
-    });
-    return createAssistantImageFileAcquisition({
-      port: context.client
-        ? {
-            readFileConditional: (cwd, path, readOptions) =>
-              context.client!.readFileConditional(cwd, path, readOptions),
-            persist: persistAttachmentFromBytes,
-          }
-        : null,
-      resolution: resolved
-        ? resolveAssistantImageSource({ source: resolved, workspaceRoot: context.workspaceRoot })
-        : null,
-      serverId: context.serverId,
-      occurrenceKey,
-      itemTimestampMs,
-      unavailableMessage: "Image unavailable",
-    });
+    return markdownAcquisition(source, context, occurrenceKey, itemTimestampMs);
   });
   const results = useFetchQueries(
     acquisitions.map((acquisition, index) => ({
@@ -133,11 +161,7 @@ export function useMarkdownSource(
         if (!acquisition) throw new Error("No image acquisition");
         return targetCache.acquire(
           acquisition.key,
-          async () => {
-            const { attachment, preDecoded } = await acquisition.locate();
-            const uri = await resolveAttachmentPreviewUrl(attachment);
-            return { attachment, uri, preDecoded };
-          },
+          () => resolvePreview(acquisition),
           isEphemeral ? occurrenceKey : undefined,
         );
       },

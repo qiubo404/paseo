@@ -27,6 +27,7 @@ import type {
   UpdateScheduleInput,
   UpdateScheduleNewAgentConfig,
 } from "@getpaseo/protocol/schedule/types";
+import { MAX_EXPLICIT_AGENT_TITLE_CHARS } from "@getpaseo/protocol/agent-title-limits";
 import type { FirstAgentContext } from "@getpaseo/protocol/messages";
 
 const SCHEDULE_TICK_INTERVAL_MS = 1000;
@@ -268,6 +269,7 @@ type ScheduleAgentManager = Pick<
 interface ScheduleWorkspaceCreateInput {
   cwd: string;
   firstAgentContext: FirstAgentContext;
+  title?: string | null;
 }
 
 export interface ScheduleServiceOptions {
@@ -532,7 +534,19 @@ export class ScheduleService {
       }
 
       if (input.name !== undefined) {
-        updated = { ...updated, name: trimOptionalName(input.name) };
+        const nextName = trimOptionalName(input.name);
+        updated = { ...updated, name: nextName };
+        if (
+          updated.target.type === "new-agent" &&
+          updated.target.config.title !== undefined &&
+          trimOptionalName(updated.target.config.title) === trimOptionalName(schedule.name)
+        ) {
+          const { title: _staleTitle, ...restConfig } = updated.target.config;
+          updated = {
+            ...updated,
+            target: { ...updated.target, config: restConfig },
+          };
+        }
       }
 
       if (input.cadence !== undefined) {
@@ -1091,10 +1105,16 @@ export class ScheduleService {
       throw new Error(`Schedule ${schedule.id} target changed during execution`);
     }
     await this.assertNewAgentCwdDirectory(config.cwd);
+    const runDate = resolveScheduleRunDate(schedule, runId, this.now);
+    const titles = resolveScheduleRunTitles(schedule, config, runDate);
     let workspace: PersistedWorkspaceRecord | null = null;
     let agentId: string | null = null;
     try {
-      workspace = await this.createScheduleRunWorkspace(config, schedule.prompt);
+      workspace = await this.createScheduleRunWorkspace(
+        config,
+        schedule.prompt,
+        titles.workspaceTitle,
+      );
       await this.recordRunWorkspace({
         scheduleId: schedule.id,
         runId,
@@ -1105,10 +1125,10 @@ export class ScheduleService {
       const created = await this.createAgent({
         kind: "mcp",
         provider: formatScheduleProviderModel(runConfig),
-        config: buildScheduleAgentConfig(runConfig),
+        config: buildScheduleAgentConfig(runConfig, titles.explicitAgentConfigTitle),
         cwd: workspace.cwd,
         workspaceId: workspace.workspaceId,
-        title: resolveScheduleAgentTitle(config, schedule.prompt),
+        title: titles.agentTitle,
         labels: {
           "paseo.schedule-id": schedule.id,
           "paseo.schedule-run": runId,
@@ -1178,14 +1198,19 @@ export class ScheduleService {
   private async createScheduleRunWorkspace(
     config: Extract<ScheduleTarget, { type: "new-agent" }>["config"],
     prompt: string,
+    title: string | null,
   ): Promise<PersistedWorkspaceRecord> {
     const firstAgentContext = { prompt };
+    const input: ScheduleWorkspaceCreateInput = {
+      cwd: config.cwd,
+      firstAgentContext,
+      ...(title ? { title } : {}),
+    };
     switch (config.isolation ?? "local") {
       case "local":
-        return this.createDirectoryWorkspace({ cwd: config.cwd, firstAgentContext });
+        return this.createDirectoryWorkspace(input);
       case "worktree":
-        return (await this.createPaseoWorktreeWorkspace({ cwd: config.cwd, firstAgentContext }))
-          .workspace;
+        return (await this.createPaseoWorktreeWorkspace(input)).workspace;
     }
   }
 
@@ -1206,6 +1231,7 @@ export class ScheduleService {
 
 function buildScheduleAgentConfig(
   config: Extract<ScheduleTarget, { type: "new-agent" }>["config"],
+  title?: string,
 ): AgentSessionConfig {
   return {
     provider: config.provider,
@@ -1213,7 +1239,7 @@ function buildScheduleAgentConfig(
     modeId: config.modeId,
     model: config.model,
     thinkingOptionId: config.thinkingOptionId,
-    title: config.title,
+    title,
     // COMPAT(featureValues): added in v0.15.0, remove after 2027-05-01.
     providerOptions: foldFeatureValues(config).providerOptions,
     systemPrompt: config.systemPrompt,
@@ -1221,16 +1247,85 @@ function buildScheduleAgentConfig(
   };
 }
 
-function resolveScheduleAgentTitle(
-  config: Extract<ScheduleTarget, { type: "new-agent" }>["config"],
-  prompt: string,
+function resolveScheduleRunDate(schedule: StoredSchedule, runId: string, now: () => Date): Date {
+  const currentRun = schedule.runs.find((run) => run.id === runId);
+  if (currentRun) {
+    const parsed = new Date(currentRun.startedAt);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed;
+    }
+  }
+  return now();
+}
+
+function formatScheduleDateLabel(date: Date, timeZone?: string): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      ...(timeZone ? { timeZone } : {}),
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(date);
+    const month = parts.find((part) => part.type === "month")?.value;
+    const day = parts.find((part) => part.type === "day")?.value;
+    if (month && day) {
+      return `${month}-${day}`;
+    }
+  } catch {
+    // Fall back to the host local calendar date if a persisted timezone is invalid.
+  }
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${month}-${day}`;
+}
+
+function formatScheduleNamedRunTitle(
+  scheduleName: string,
+  runDate: Date,
+  timeZone?: string,
 ): string {
-  return (
-    resolveCreateAgentTitles({
-      configTitle: config.title,
-      initialPrompt: prompt,
-    }).provisionalTitle ?? ""
-  );
+  const trimmedName = scheduleName.trim();
+  const suffix = ` (${formatScheduleDateLabel(runDate, timeZone)})`;
+  const maxBaseLength = Math.max(0, MAX_EXPLICIT_AGENT_TITLE_CHARS - suffix.length);
+  if (trimmedName.length <= maxBaseLength) {
+    return `${trimmedName}${suffix}`;
+  }
+  const truncatedBase = trimmedName.slice(0, maxBaseLength).trimEnd();
+  return truncatedBase.length > 0 ? `${truncatedBase}${suffix}` : suffix.trim();
+}
+
+function resolveScheduleRunTitles(
+  schedule: StoredSchedule,
+  config: Extract<ScheduleTarget, { type: "new-agent" }>["config"],
+  runDate: Date,
+): {
+  workspaceTitle: string | null;
+  agentTitle: string;
+  explicitAgentConfigTitle?: string;
+} {
+  const scheduleName = trimOptionalName(schedule.name);
+  if (scheduleName) {
+    const timeZone = schedule.cadence.type === "cron" ? schedule.cadence.timezone : undefined;
+    const explicitTitle = formatScheduleNamedRunTitle(scheduleName, runDate, timeZone);
+    return {
+      workspaceTitle: explicitTitle,
+      agentTitle: explicitTitle,
+      explicitAgentConfigTitle: explicitTitle,
+    };
+  }
+
+  const configTitle = trimOptionalName(config.title);
+  if (configTitle) {
+    return {
+      workspaceTitle: configTitle,
+      agentTitle: configTitle,
+      explicitAgentConfigTitle: configTitle,
+    };
+  }
+
+  return {
+    workspaceTitle: null,
+    agentTitle: resolveCreateAgentTitles({ initialPrompt: schedule.prompt }).provisionalTitle ?? "",
+  };
 }
 
 function formatScheduleProviderModel(

@@ -1,5 +1,6 @@
 import { useOverlayRegistration, type KeyboardInputEvent } from "@/keyboard";
 import { useImageReviewSubmission, type ImageReviewSaveState } from "./image-review-submission";
+import { ReviewToolbar } from "./review-toolbar";
 import { ImageReviewActions } from "./image-review-actions";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useImageReview } from "./image-review";
@@ -31,7 +32,17 @@ export type ImageLightboxSource =
   | { type: "attachment"; metadata: AttachmentMetadata }
   | { type: "uri"; uri: string; contentSize?: ViewportSize };
 
+export interface ReviewNavigation {
+  index: number;
+  count: number;
+  otherEdits: boolean;
+  // Keep the controls in place while the next image loads and the viewport remeasures.
+  layout: { frame?: ViewportSize };
+  move(index: number): void;
+}
+
 interface AttachmentLightboxProps {
+  navigation?: ReviewNavigation;
   source: ImageLightboxSource | null;
   review?: ImageReviewBinding;
   notice?: { message: string; onRetry?: () => void };
@@ -49,10 +60,98 @@ const REVIEW_VIEWPORT = {
   toolbarPlacement: "bottom" as const,
 };
 
-export function AttachmentLightbox({ source, onClose, review, notice }: AttachmentLightboxProps) {
-  const { t } = useTranslation();
-  const compact = useIsCompactFormFactor();
-  const [saveState, setSaveState] = useState<ImageReviewSaveState>({ kind: "editing" });
+function imageDestination({ index, count }: ReviewNavigation, key: string) {
+  switch (key) {
+    case "ArrowLeft":
+      return index - 1;
+    case "ArrowRight":
+      return index + 1;
+    case "Home":
+      return 0;
+    case "End":
+      return count - 1;
+    default:
+      return null;
+  }
+}
+function useImageNavigation({
+  navigation,
+  flush,
+  submission,
+  isEditing,
+  cancel,
+  open,
+  modalLayer,
+}: {
+  navigation?: ReviewNavigation;
+  flush(): void;
+  submission: ReturnType<typeof useImageReviewSubmission>;
+  isEditing: boolean;
+  cancel(): void;
+  open: boolean;
+  modalLayer: number;
+}) {
+  const { state: saveState, close } = submission;
+  const go = useCallback(
+    (index: number) => {
+      if (
+        !navigation ||
+        index < 0 ||
+        index >= navigation.count ||
+        index === navigation.index ||
+        saveState.kind === "saving" ||
+        saveState.kind === "confirm"
+      )
+        return;
+      flush();
+      navigation.move(index);
+    },
+    [navigation, saveState.kind, flush],
+  );
+  const handleOverlayKeyDown = useCallback(
+    (event: KeyboardInputEvent) => {
+      if (event.key !== "Escape") {
+        if (
+          !navigation ||
+          navigation.count < 2 ||
+          isEditing ||
+          event.isComposing ||
+          event.altKey ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.shiftKey
+        )
+          return false;
+        const dest = imageDestination(navigation, event.key);
+        if (dest === null) return false;
+        event.preventDefault();
+        event.stopPropagation();
+        go(dest);
+        return true;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (submission.state.kind === "confirm") submission.keepEditing();
+      else if (isEditing) cancel();
+      else close();
+      return true;
+    },
+    [close, isEditing, cancel, submission, navigation, go],
+  );
+  const overlayHandle = useOverlayRegistration({
+    keys:
+      navigation && navigation.count > 1
+        ? ["Escape", "ArrowLeft", "ArrowRight", "Home", "End"]
+        : ["Escape"],
+    active: open,
+    layer: modalLayer,
+    onKeyDown: handleOverlayKeyDown,
+  });
+
+  return { overlayHandle, go };
+}
+
+function useLightboxImage(source: ImageLightboxSource | null) {
   const metadata = source?.type === "attachment" ? source.metadata : null;
   const attachmentPreview = useAttachmentPreviewUrl(metadata);
   const image: AttachmentPreviewUrl =
@@ -60,6 +159,20 @@ export function AttachmentLightbox({ source, onClose, review, notice }: Attachme
   const url = image.status === "ready" ? image.url : null;
   const contentSize = source?.type === "uri" ? source.contentSize : undefined;
   const sourceKey = source ? (metadata?.id ?? url) : null;
+  return { metadata, image, url, contentSize, sourceKey };
+}
+
+export function AttachmentLightbox({
+  source,
+  onClose,
+  review,
+  notice,
+  navigation,
+}: AttachmentLightboxProps) {
+  const { t } = useTranslation();
+  const compact = useIsCompactFormFactor();
+  const [saveState, setSaveState] = useState<ImageReviewSaveState>({ kind: "editing" });
+  const { metadata, image, url, contentSize, sourceKey } = useLightboxImage(source);
   const imageReview = useImageReview({
     binding: review,
     sourceKey,
@@ -72,6 +185,7 @@ export function AttachmentLightbox({ source, onClose, review, notice }: Attachme
     sourceKey,
     comments: imageReview.comments,
     flush: imageReview.save,
+    otherEdits: navigation?.otherEdits,
     onClose,
   });
   const { close } = submission;
@@ -79,7 +193,7 @@ export function AttachmentLightbox({ source, onClose, review, notice }: Attachme
   const [errored, setErrored] = useState(false);
   const failed = errored || image.status === "failed";
   const panelActive = useRetainedPanelActive();
-  const open = source !== null && panelActive;
+  const open = (source !== null || Boolean(navigation)) && panelActive;
   const modalLayer = useGlobalOverlayLayer("modal", open);
   const [imageSize, setImageSize] = useState<ViewportSize | null>(null);
   const [availableSize, setAvailableSize] = useState<ViewportSize | null>(null);
@@ -95,37 +209,30 @@ export function AttachmentLightbox({ source, onClose, review, notice }: Attachme
   // A pending review stays with its original panel so switching chats cannot discard edits.
   const { dirty } = submission;
   useEffect(() => {
-    const retainReview = isEditing || dirty || saveState.kind === "saving";
-    if (source !== null && !panelActive && !retainReview) onClose();
-  }, [onClose, panelActive, isEditing, dirty, saveState.kind, source]);
+    const retainReview =
+      isEditing || dirty || navigation?.otherEdits || saveState.kind === "saving";
+    if ((source || navigation) && !panelActive && !retainReview) onClose();
+  }, [onClose, panelActive, isEditing, dirty, saveState.kind, source, navigation]);
 
-  const handleOverlayKeyDown = useCallback(
-    (event: KeyboardInputEvent) => {
-      if (event.key !== "Escape") return false;
-      event.preventDefault();
-      event.stopPropagation();
-      if (submission.state.kind === "confirm") submission.keepEditing();
-      else if (isEditing) cancel();
-      else close();
-      return true;
-    },
-    [close, isEditing, cancel, submission],
-  );
-  const overlayHandle = useOverlayRegistration({
-    keys: ["Escape"],
-    active: open,
-    layer: modalLayer,
-    onKeyDown: handleOverlayKeyDown,
+  const { overlayHandle, go } = useImageNavigation({
+    navigation,
+    flush: imageReview.save,
+    submission,
+    isEditing,
+    cancel,
+    open,
+    modalLayer,
   });
-
+  const inReview = Boolean(review || navigation);
   const actionsWidth = useMemo(() => {
     if (compact) return 0;
+    if (navigation) return REVIEW_ACTIONS_WIDTH;
     return review?.onSave ? 160 : REVIEW_ACTIONS_WIDTH;
-  }, [compact, review?.onSave]);
-  const frameStyle = useMemo(() => {
-    if (!review) return styles.root;
-    if (!imageSize || !availableSize) return styles.reviewFrame;
-    const fitted = fitContentSize(
+  }, [compact, review?.onSave, navigation]);
+  const [previousFrame] = useState(() => navigation?.layout.frame);
+  const fitted = useMemo(() => {
+    if (!inReview || !imageSize || !availableSize) return previousFrame;
+    return fitContentSize(
       imageSize,
       {
         width: Math.max(0, availableSize.width - SPACING[8] * 2 - actionsWidth * 2),
@@ -133,6 +240,13 @@ export function AttachmentLightbox({ source, onClose, review, notice }: Attachme
       },
       REVIEW_VIEWPORT.fit,
     );
+  }, [availableSize, imageSize, inReview, actionsWidth, compact, previousFrame]);
+  useEffect(() => {
+    if (navigation && fitted) navigation.layout.frame = fitted;
+  }, [navigation, fitted]);
+  const frameStyle = useMemo(() => {
+    if (!inReview) return styles.root;
+    if (!fitted) return styles.reviewFrame;
     return [
       styles.reviewFrame,
       {
@@ -142,10 +256,10 @@ export function AttachmentLightbox({ source, onClose, review, notice }: Attachme
         height: fitted.height + REVIEW_VIEWPORT.fit.padding * 2,
       },
     ];
-  }, [availableSize, imageSize, review, actionsWidth, compact]);
+  }, [fitted, inReview, actionsWidth, compact]);
   const actions = useMemo(
     () =>
-      review
+      inReview
         ? []
         : [
             {
@@ -155,7 +269,7 @@ export function AttachmentLightbox({ source, onClose, review, notice }: Attachme
               testID: "attachment-lightbox-close",
             },
           ],
-    [close, review, t],
+    [close, inReview, t],
   );
 
   const handleImageError = useCallback(() => setErrored(true), []);
@@ -164,7 +278,7 @@ export function AttachmentLightbox({ source, onClose, review, notice }: Attachme
     return null;
   }
 
-  const viewportOptions = review ? REVIEW_VIEWPORT : LIGHTBOX_VIEWPORT;
+  const viewportOptions = inReview ? REVIEW_VIEWPORT : LIGHTBOX_VIEWPORT;
   let imageContent: ReactNode = null;
   if (failed)
     imageContent = <Text style={styles.errorText}>{t("message.attachments.imageLoadFailed")}</Text>;
@@ -189,7 +303,18 @@ export function AttachmentLightbox({ source, onClose, review, notice }: Attachme
   const imageFrame = (
     <View pointerEvents="box-none" style={frameStyle}>
       {imageContent}
-      <LightboxReviewActions review={review} submission={submission} onClose={onClose} />
+      {navigation ? (
+        <ReviewToolbar
+          navigation={navigation}
+          go={go}
+          submission={submission}
+          onDiscard={onClose}
+          ready={Boolean(review) && !failed}
+          compact={compact}
+        />
+      ) : (
+        <LightboxReviewActions review={review} submission={submission} onClose={onClose} />
+      )}
     </View>
   );
   const viewer = (
@@ -202,14 +327,14 @@ export function AttachmentLightbox({ source, onClose, review, notice }: Attachme
         onPress={close}
         style={styles.backdrop}
       />
-      <LightboxContentArea review={Boolean(review)} onAvailableSize={setAvailableSize}>
+      <LightboxContentArea review={inReview} onAvailableSize={setAvailableSize}>
         {imageFrame}
         <LightboxNotice notice={notice} />
       </LightboxContentArea>
     </View>
   );
   return (
-    <LightboxOverlay webReview={isWeb && Boolean(review)} modalLayer={modalLayer} close={close}>
+    <LightboxOverlay webReview={isWeb && inReview} modalLayer={modalLayer} close={close}>
       {viewer}
     </LightboxOverlay>
   );

@@ -69,6 +69,7 @@ export class WorkspaceAutoName {
     input: {
       workspace: PersistedWorkspaceRecord;
       firstAgentContext: FirstAgentContext;
+      preserveTitle?: boolean;
     },
     context: ScheduleContext = {},
   ): void {
@@ -106,6 +107,7 @@ export class WorkspaceAutoName {
   private async maybeAutoNameWorkspaceBranchForFirstAgent(input: {
     workspace: PersistedWorkspaceRecord;
     firstAgentContext: FirstAgentContext;
+    preserveTitle?: boolean;
     currentSelection: CurrentSelection;
   }): Promise<void> {
     const worktreeRoot = input.workspace.worktreeRoot ?? input.workspace.cwd;
@@ -124,6 +126,20 @@ export class WorkspaceAutoName {
         });
       },
     });
+
+    if (input.preserveTitle) {
+      if (!result.renamed || !result.branchName) {
+        return;
+      }
+      await this.applyGeneratedWorkspaceTitle(input.workspace.workspaceId, {
+        title: null,
+        branch: result.branchName,
+        preserveTitle: true,
+      });
+      await this.gitMutation.notifyGitMutation(worktreeRoot, "rename-branch");
+      await this.emitWorkspaceUpdateForCwd(input.workspace.cwd);
+      return;
+    }
 
     if (!generated) {
       generated = await this.generateFromContext({
@@ -178,11 +194,20 @@ export class WorkspaceAutoName {
 
   private async applyGeneratedWorkspaceTitle(
     workspaceId: string,
-    input: { title: string; branch?: string | null; promptTitle?: string | null },
+    input: {
+      title: string | null;
+      branch?: string | null;
+      promptTitle?: string | null;
+      preserveTitle?: boolean;
+    },
   ): Promise<void> {
     await this.workspaceRegistry.update(workspaceId, (current) => {
       let title = current.title;
-      if (!title || (input.promptTitle && title === input.promptTitle)) {
+      if (
+        !input.preserveTitle &&
+        input.title &&
+        (!title || (input.promptTitle && title === input.promptTitle))
+      ) {
         title = input.title;
       }
       return {

@@ -1,3 +1,4 @@
+import { useChatGallery } from "@/components/chat-gallery-context";
 import { AppearanceText } from "@/appearance/text";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
 import { MessagePreview, MessageSender } from "@/components/user-message";
@@ -470,13 +471,16 @@ export const UserMessage = memo(function UserMessage({
   const [isHovered, setIsHovered] = useState(false);
   const [lightboxTarget, setLightboxTarget] = useState<ChatImageTarget | null>(null);
   const handleLightboxClose = useCallback(() => setLightboxTarget(null), []);
+  const openGallery = useChatGallery();
   const handleImageOpen = useCallback(
-    (metadata: AttachmentMetadata) =>
-      setLightboxTarget({
+    (metadata: AttachmentMetadata) => {
+      const target: ChatImageTarget = {
         source: { type: "attachment", metadata },
         draftKey: serverId && agentId ? buildDraftStoreKey({ serverId, agentId }) : undefined,
-      }),
-    [serverId, agentId],
+      };
+      if (!openGallery?.(target, itemId, metadata.id)) setLightboxTarget(target);
+    },
+    [serverId, agentId, itemId, openGallery],
   );
   const resolvedDisableOuterSpacing = useDisableOuterSpacing(disableOuterSpacing);
   const hasText = message.trim().length > 0;

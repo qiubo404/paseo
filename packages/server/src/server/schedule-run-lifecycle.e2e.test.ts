@@ -405,3 +405,75 @@ test("update_schedule patches thinking, archive behavior, and isolation for the 
   expect(await activeAgentIds()).toContain(agentId);
   expect(existsSync(agent.cwd)).toBe(true);
 });
+
+function formatExpectedMonthDay(iso: string, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(iso));
+  const month = parts.find((part) => part.type === "month")!.value;
+  const day = parts.find((part) => part.type === "day")!.value;
+  return `${month}-${day}`;
+}
+
+test("named local and worktree scheduled runs use schedule name with date for workspace and agent", async () => {
+  const repoDir = createGitRepo();
+  const timeZone = "Asia/Shanghai";
+
+  const localSchedule = await createNewAgentSchedule({
+    name: "定时 | 华为元服务激励每日巡检",
+    prompt: "Say done.",
+    cadence: { type: "cron", expression: "0 10 * * *", timezone: timeZone },
+    target: {
+      type: "new-agent",
+      config: {
+        ...getFullAccessConfig("codex"),
+        cwd: repoDir,
+        archiveOnFinish: false,
+        isolation: "local",
+      },
+    },
+    runOnCreate: false,
+  });
+
+  const localRan = await runScheduleOnce(localSchedule.id);
+  const localRun = localRan.runs[0]!;
+  const localExpectedTitle = `定时 | 华为元服务激励每日巡检 (${formatExpectedMonthDay(localRun.startedAt, timeZone)})`;
+  const localAgent = await activeAgent(requireCompletedAgentId(localRan));
+  const localWorkspace = (await ctx.client.fetchWorkspaces()).entries.find(
+    (entry) => entry.id === localAgent.workspaceId,
+  );
+
+  expect(localAgent.title).toBe(localExpectedTitle);
+  expect(localWorkspace?.title).toBe(localExpectedTitle);
+  expect(localWorkspace?.name).toBe(localExpectedTitle);
+
+  const worktreeSchedule = await createNewAgentSchedule({
+    name: "华为用户反馈每日巡检",
+    prompt: "Say done.",
+    cadence: { type: "cron", expression: "30 10 * * *", timezone: timeZone },
+    target: {
+      type: "new-agent",
+      config: {
+        ...getFullAccessConfig("codex"),
+        cwd: repoDir,
+        archiveOnFinish: false,
+        isolation: "worktree",
+      },
+    },
+    runOnCreate: false,
+  });
+
+  const worktreeRan = await runScheduleOnce(worktreeSchedule.id);
+  const worktreeRun = worktreeRan.runs[0]!;
+  const worktreeExpectedTitle = `华为用户反馈每日巡检 (${formatExpectedMonthDay(worktreeRun.startedAt, timeZone)})`;
+  const worktreeAgent = await activeAgent(requireCompletedAgentId(worktreeRan));
+  const worktreeWorkspace = (await ctx.client.fetchWorkspaces()).entries.find(
+    (entry) => entry.id === worktreeAgent.workspaceId,
+  );
+
+  expect(worktreeAgent.title).toBe(worktreeExpectedTitle);
+  expect(worktreeWorkspace?.title).toBe(worktreeExpectedTitle);
+  expect(worktreeWorkspace?.name).toBe(worktreeExpectedTitle);
+});

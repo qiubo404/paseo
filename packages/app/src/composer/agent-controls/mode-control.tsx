@@ -24,7 +24,7 @@ import { useToast } from "@/contexts/toast-context";
 import { toErrorMessage } from "@/utils/error-messages";
 import { showProviderNoticeToast } from "@/utils/provider-notice-toast";
 import type { ComposerControlItem } from "./composer-control";
-import { PLAN_MODE_FEATURE_ID, selectableComposerModes } from "@/agent-controls/policy";
+import { PLAN_MODE_FEATURE_ID } from "@/agent-controls/policy";
 import type { AgentMode } from "@getpaseo/protocol/agent-types";
 import type { AgentProviderDefinition } from "@getpaseo/protocol/provider-manifest";
 import { getAgentModeIcon, getAgentModeOptionIcon } from "@/agent-controls/icons";
@@ -108,14 +108,14 @@ export function AgentModeControl({
 
   const allOptions = useMemo<ComboboxOption[]>(
     () =>
-      selectableComposerModes(provider, modeOptions).map((m) => ({
+      modeOptions.map((m) => ({
         id: m.id,
         label: formatAgentModeLabel(m),
       })),
-    [provider, modeOptions],
+    [modeOptions],
   );
   const toggleTarget =
-    allOptions.length === 2
+    provider !== "claude" && allOptions.length === 2
       ? allOptions.find((option) => option.id !== selectedMode?.id)
       : undefined;
   const options = useMemo<ComboboxOption[]>(() => {

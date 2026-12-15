@@ -212,6 +212,10 @@ export const zhCN: TranslationResources = {
       retry: "重试",
     },
     imageReview: {
+      previousImage: "上一张",
+      nextImage: "下一张",
+      pendingImages: "其他图片还有未保存的标注。",
+      discardAll: "全部放弃",
       saveToChat: "保存到聊天",
       preparing: "正在准备图片评审…",
       prepareFailed: "无法准备图片评审：{{reason}}",

@@ -93,7 +93,8 @@ test("right-click adds the displayed assistant snapshot without replacing text o
   await expect(page.getByTestId("assistant-image-add-to-chat")).not.toBeVisible();
   await picture.click();
   await expect(page.getByTestId("attachment-lightbox")).toBeVisible();
-  await expect(page.getByTestId("image-review-done")).not.toBeVisible();
+  await expect(page.getByTestId("image-review-done")).toBeEnabled();
+  await expect(page.getByTestId("image-review-close")).toBeVisible();
   await closeImageLightbox(page);
   const original = await picture.evaluate(async (element) => {
     const img = element instanceof HTMLImageElement ? element : element.querySelector("img");

@@ -1,3 +1,4 @@
+import { useChatGallery } from "@/components/chat-gallery-context";
 import { useEffect, memo, useId, useMemo, useRef, useState, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import { EnrichedMarkdownText, type LinkPressEvent } from "react-native-enriched-markdown";
@@ -318,14 +319,17 @@ const MarkdownPart = memo(function MarkdownPart({
     if (!inspection || !workspace) return null;
     return { kind: "path", source: link.source, inspection, workspace };
   });
+  const openGallery = useChatGallery();
   const pressImage = useStableEvent(({ url }: { url: string }) => {
-    if (url !== PENDING_MARKDOWN_IMAGE)
-      setImage({
-        source: imageAttachments[url]
-          ? { type: "attachment", metadata: imageAttachments[url] }
-          : { type: "uri", uri: url },
-        draftKey: imageDraftKey,
-      });
+    if (url === PENDING_MARKDOWN_IMAGE) return;
+    const target: ChatImageTarget = {
+      source: imageAttachments[url]
+        ? { type: "attachment", metadata: imageAttachments[url] }
+        : { type: "uri", uri: url },
+      draftKey: imageDraftKey,
+    };
+    if (!imageDraftKey || !openGallery?.(target, imageOccurrence, imageSources[url] ?? url))
+      setImage(target);
   });
   const closeImage = useStableEvent(() => setImage(null));
   const isCompactLayout = useIsCompactFormFactor();

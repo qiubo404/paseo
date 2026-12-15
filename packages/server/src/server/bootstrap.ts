@@ -1496,28 +1496,35 @@ async function assemblePaseoDaemon({
   const createScheduleLocalWorkspaceExternal = async (input: {
     cwd: string;
     firstAgentContext: FirstAgentContext;
+    title?: string | null;
   }) => {
+    const explicitTitle = input.title?.trim() || null;
     const workspace = await workspaceProvisioning.createWorkspaceForDirectory(
       input.cwd,
-      resolveFirstAgentPromptTitle(input.firstAgentContext),
+      explicitTitle ?? resolveFirstAgentPromptTitle(input.firstAgentContext),
       undefined,
       { inheritWorktreeProject: true },
     );
-    workspaceAutoName.scheduleForDirectory({
-      workspaceId: workspace.workspaceId,
-      cwd: workspace.cwd,
-      firstAgentContext: input.firstAgentContext,
-    });
+    if (!explicitTitle) {
+      workspaceAutoName.scheduleForDirectory({
+        workspaceId: workspace.workspaceId,
+        cwd: workspace.cwd,
+        firstAgentContext: input.firstAgentContext,
+      });
+    }
     await emitWorkspaceUpdatesExternal([workspace.workspaceId]);
     return workspace;
   };
   const createSchedulePaseoWorktreeExternal = async (input: {
     cwd: string;
     firstAgentContext: FirstAgentContext;
+    title?: string | null;
   }) => {
+    const explicitTitle = input.title?.trim() || undefined;
     const result = await createPaseoWorktreeForTools({
       cwd: input.cwd,
       firstAgentContext: input.firstAgentContext,
+      ...(explicitTitle ? { title: explicitTitle } : {}),
     });
     await emitWorkspaceUpdatesExternal([result.workspace.workspaceId]);
     return result;

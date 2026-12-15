@@ -210,6 +210,10 @@ export const en = {
       retry: "Retry",
     },
     imageReview: {
+      previousImage: "Previous image",
+      nextImage: "Next image",
+      pendingImages: "Other images have unsaved annotations.",
+      discardAll: "Discard all",
       saveToChat: "Save to chat",
       preparing: "Preparing image review…",
       prepareFailed: "Could not prepare image review: {{reason}}",

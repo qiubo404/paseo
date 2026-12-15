@@ -38,7 +38,6 @@ import {
 } from "@/composer/agent-mutations";
 import { resolveProviderDefinition } from "@/utils/provider-definitions";
 import { mergeProviderPreferences, useFormPreferences } from "@/hooks/use-form-preferences";
-import { selectableComposerModes } from "@/agent-controls/policy";
 import {
   AgentModeControl,
   useAgentModeCycleShortcut,
@@ -995,14 +994,7 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
     () => ({
       thinkingItems,
       featureItems,
-      modeControl: modeControl
-        ? {
-            ...modeControl,
-            modeOptions: [
-              ...selectableComposerModes(modeControl.provider, modeControl.modeOptions),
-            ],
-          }
-        : null,
+      modeControl: modeControl ?? null,
     }),
     [featureItems, modeControl, thinkingItems],
   );

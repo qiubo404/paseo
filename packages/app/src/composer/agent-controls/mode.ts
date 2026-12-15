@@ -1,7 +1,7 @@
 import type { DraftAgentControlsProps } from "@/composer/agent-controls";
 import type { AgentMode } from "@getpaseo/protocol/agent-types";
 import type { AgentProviderDefinition } from "@getpaseo/protocol/provider-manifest";
-import { PLAN_MODE_FEATURE_ID, selectableComposerModes } from "@/agent-controls/policy";
+import { PLAN_MODE_FEATURE_ID } from "@/agent-controls/policy";
 
 export function resolveAgentModeShortcut(input: {
   provider: string;
@@ -20,7 +20,7 @@ export function resolveAgentModeShortcut(input: {
       value: !input.planMode,
     };
   }
-  const modeOptions = selectableComposerModes(input.provider, input.modeOptions);
+  const { modeOptions } = input;
   if (input.provider === "claude" && !modeOptions.some((mode) => mode.id === input.selectedMode)) {
     return modeOptions[0] ? { type: "mode", modeId: modeOptions[0].id } : null;
   }

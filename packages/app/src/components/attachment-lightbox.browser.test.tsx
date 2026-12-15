@@ -1,3 +1,10 @@
+import { collectChatImages } from "@/agent-stream/chat-gallery";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { page, userEvent } from "vitest/browser";
+import { KeyboardRoot } from "@/keyboard";
+import { buildDraftStoreKey } from "@/stores/draft-keys";
+import { useDraftStore } from "@/stores/draft-store";
+import { ChatImageLightbox } from "./chat-image-lightbox.web";
 import React, { act, useCallback, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -199,4 +206,136 @@ describe("AttachmentLightbox when its chat leaves the screen", () => {
       expect(isLightboxShown()).toBe(false);
     });
   }
+});
+
+it("keeps all three toolbar rows equal and reviews chat images independently", async () => {
+  await page.viewport(1200, 850);
+  const draftKey = buildDraftStoreKey({ serverId: "test", agentId: crypto.randomUUID() });
+  const entries = await Promise.all(
+    [320, 480].map(async (width) => {
+      const uri = URL.createObjectURL(await createPng(width, 600));
+      return {
+        occurrence: String(width),
+        sourceId: uri,
+        load: async () => ({ type: "uri" as const, uri }),
+      };
+    }),
+  );
+  const close = vi.fn();
+  const target = Object.freeze({
+    draftKey,
+    source: await entries[0]!.load(),
+    gallery: { entries, start: 0 },
+  });
+  const client = new QueryClient();
+  const get = (id: string) => page.getByTestId("image-review-" + id);
+  const rect = (id: string) => get(id).element().getBoundingClientRect();
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <CoreRegistriesProvider>
+            <KeyboardRoot>
+              <SafeAreaProvider>
+                <WindowLayoutProvider>
+                  <ChatImageLightbox target={target} onClose={close} />
+                </WindowLayoutProvider>
+              </SafeAreaProvider>
+            </KeyboardRoot>
+          </CoreRegistriesProvider>
+        </QueryClientProvider>,
+      ),
+    );
+    await expect.element(get("done")).toBeEnabled();
+    await expect.element(get("previous")).toBeDisabled();
+    await vi.waitFor(() => {
+      const image = sampleFrame().image!;
+      const dock = rect("toolbar");
+      expect(dock.x - image.x - image.width).toBeGreaterThan(0);
+      expect(dock.x - image.x - image.width).toBeLessThan(30);
+      expect(Math.abs(dock.y + dock.height / 2 - image.y - image.height / 2)).toBeLessThan(2);
+    });
+    const save = rect("done");
+    await expect.element(get("done")).toHaveTextContent("Save");
+    await expect.element(get("close")).toHaveTextContent("Close");
+    for (const id of ["close", "navigation"]) {
+      expect(rect(id).height).toBe(save.height);
+      expect(rect(id).width).toBe(save.width);
+      expect(rect(id).x).toBe(save.x);
+    }
+    expect(rect("previous").width).toBe(rect("next").width);
+    expect(rect("next").height).toBe(save.height);
+    const gap = rect("close").y - save.bottom;
+    expect(gap).toBeGreaterThan(0);
+    expect(rect("navigation").y - rect("close").bottom).toBe(gap);
+    await page.getByTestId("attachment-lightbox-image").click({ position: { x: 20, y: 20 } });
+    await get("comment").fill("first note");
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(get("comment")).toHaveValue("first note");
+    await get("next").click();
+    await expect.element(get("next")).toBeDisabled();
+    await expect.element(get("done")).toBeEnabled();
+    await expect.element(get("pin-1")).not.toBeInTheDocument();
+    await get("close").click();
+    expect(close).not.toHaveBeenCalled();
+    await expect.element(get("toolbar")).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(get("toolbar")).toBeVisible();
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect.element(get("pin-1")).toBeVisible();
+    await get("done").click();
+    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+    const attachments = useDraftStore.getState().getDraftInput(draftKey)?.attachments;
+    expect(attachments).toHaveLength(1);
+    expect(attachments?.[0]).toMatchObject({ kind: "image", comments: [{ text: "first note" }] });
+  } finally {
+    entries.forEach((entry) => URL.revokeObjectURL(entry.sourceId));
+    client.clear();
+  }
+});
+
+it("collects uploads and Markdown images in conversation order, excluding code samples", () => {
+  const timestamp = new Date();
+  const entries = collectChatImages({
+    agentId: "agent",
+    serverId: "server",
+    workspaceRoot: "/project",
+    client: null,
+    items: [
+      {
+        kind: "assistant_message",
+        id: "a",
+        timestamp,
+        text: "![a](https://example.com/a.png)\n\n`![hidden](hidden.png)`",
+      },
+      {
+        kind: "user_message",
+        id: "b",
+        timestamp,
+        text: "",
+        images: [
+          {
+            id: "upload",
+            storageType: "web-indexeddb",
+            storageKey: "upload",
+            mimeType: "image/png",
+            createdAt: 1,
+          },
+        ],
+      },
+      {
+        kind: "assistant_message",
+        id: "c",
+        timestamp,
+        text: "![b](https://example.com/b.png)\n\n![a](https://example.com/a.png)",
+      },
+    ],
+  });
+  expect(entries.map((entry) => entry.sourceId)).toEqual([
+    "https://example.com/a.png",
+    "upload",
+    "https://example.com/b.png",
+    "https://example.com/a.png",
+  ]);
+  expect(entries[0]?.occurrence).not.toBe(entries[3]?.occurrence);
 });

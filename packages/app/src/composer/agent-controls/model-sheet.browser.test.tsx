@@ -9,6 +9,8 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
+import { CombinedModelSelector } from "@/components/combined-model-selector";
+import { AgentModeControl } from "./mode-control";
 import { SheetSearchDock } from "@/components/mobile-model-page";
 import type { ToastApi } from "@/components/toast-host";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
@@ -112,10 +114,11 @@ function OuterProviders({ client, children }: { client: QueryClient; children: R
   );
 }
 
-function mount(node: ReactNode) {
+function mount(node: ReactNode, desktop = false) {
   container = document.createElement("div");
   container.style.cssText =
     "width:360px;height:100px;display:flex;flex-direction:column;position:relative;";
+  if (desktop) container.style.cssText += "width:100vw;height:100vh;padding:480px 0 0 300px;";
   document.body.appendChild(container);
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   root = createRoot(container);
@@ -230,6 +233,118 @@ function requireTestId(testID: string): HTMLElement {
   if (!found) throw new Error(`Expected element with data-testid="${testID}"`);
   return found;
 }
+
+const profiles = { rows: [], target: "draft" as const, applyProfile: NOOP };
+const toolbar = { glyph: GLYPHS.label, showCaret: true };
+describe("desktop composer dropdowns", () => {
+  it("lists all Claude modes and selects the requested permission", async () => {
+    await page.viewport(1280, 860);
+    const onSelectMode = vi.fn();
+    mount(
+      <AgentModeControl
+        provider="claude"
+        providerDefinitions={[]}
+        selectedModeId="plan"
+        modeOptions={[
+          { id: "plan", label: "Plan Mode" },
+          { id: "default", label: "Always Ask" },
+          { id: "acceptEdits", label: "Accept File Edits" },
+          { id: "auto", label: "Auto mode" },
+          { id: "bypassPermissions", label: "Bypass" },
+        ]}
+        onSelectMode={onSelectMode}
+      />,
+      true,
+    );
+    await nextPaint();
+    act(() => requireTestId("mode-control").click());
+    await nextPaint();
+    for (const label of ["Always ask", "Auto mode", "Bypass"])
+      expect(document.body.textContent).toContain(label);
+    await page.getByText("Accept file edits", { exact: true }).click();
+    expect(onSelectMode).toHaveBeenCalledExactlyOnceWith("acceptEdits");
+  });
+
+  it("keeps Codex on the full model picker", async () => {
+    await page.viewport(1280, 860);
+    mount(
+      <CombinedModelSelector
+        providers={PROVIDERS}
+        selectedProvider="codex"
+        selectedModel="gpt-5.4"
+        onSelect={NOOP}
+        isLoading={false}
+        profiles={profiles}
+        toolbar={toolbar}
+      />,
+      true,
+    );
+    await nextPaint();
+    act(() => requireTestId("combined-model-selector").click());
+    await nextPaint();
+    expect(requireTestId("model-picker-rail-profiles")).toBeTruthy();
+    expect(queryTestId("model-picker-browse-all")).toBeNull();
+  });
+
+  it("waits for an explicit selection even with just two Claude modes", async () => {
+    await page.viewport(1280, 860);
+    const onSelectMode = vi.fn();
+    mount(
+      <AgentModeControl
+        provider="claude"
+        providerDefinitions={[]}
+        selectedModeId="plan"
+        modeOptions={[
+          { id: "plan", label: "Plan Mode" },
+          { id: "bypassPermissions", label: "Bypass" },
+        ]}
+        onSelectMode={onSelectMode}
+      />,
+      true,
+    );
+    await nextPaint();
+    act(() => requireTestId("mode-control").click());
+    expect(onSelectMode).not.toHaveBeenCalled();
+    await page.getByText("Bypass", { exact: true }).click();
+    expect(onSelectMode).toHaveBeenCalledExactlyOnceWith("bypassPermissions");
+  });
+
+  it("opens Claude alone, selects a model and keeps profiles and other providers reachable", async () => {
+    await page.viewport(1280, 860);
+    const onSelect = vi.fn();
+    mount(
+      <CombinedModelSelector
+        providers={PROVIDERS}
+        selectedProvider="claude"
+        selectedModel="claude-opus-4"
+        onSelect={onSelect}
+        isLoading={false}
+        profiles={profiles}
+        toolbar={toolbar}
+      />,
+      true,
+    );
+    await nextPaint();
+    const trigger = requireTestId("combined-model-selector");
+    act(() => trigger.click());
+    await nextPaint();
+    expect(queryTestId("model-picker-rail")).toBeNull();
+    expect(queryTestId("model-row-codex-gpt-5.4")).toBeNull();
+    await page.getByTestId("model-row-claude-claude-sonnet-4").click();
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("claude", "claude-sonnet-4");
+    expect(queryTestId("model-picker")).toBeNull();
+    act(() => trigger.click());
+    await page.getByTestId("model-picker-browse-all").click();
+    await page.getByTestId("model-provider-codex").click();
+    expect(requireTestId("model-picker-rail-profiles")).toBeTruthy();
+    await page.getByTestId("model-row-codex-gpt-5.4").click();
+    expect(onSelect).toHaveBeenLastCalledWith("codex", "gpt-5.4");
+    act(() => trigger.click());
+    await nextPaint();
+    expect(queryTestId("model-picker-rail")).toBeNull();
+    expect(requireTestId("model-picker-browse-all")).toBeTruthy();
+  });
+});
 
 describe("CompactModelSheet on wide viewports (iPad / narrow desktop split pane)", () => {
   it("opens AgentSettingsDrawer with bounded desktopHeight instead of legacy NarrowPaneModelDialog", async () => {

@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useFetchQuery } from "@/data/query";
-import { prepareChatImage, attachChatImage, findChatImage } from "@/attachments/chat-image.web";
+import {
+  prepareChatImage,
+  attachChatImage,
+  findChatImage,
+  type ChatImageSnapshot,
+} from "@/attachments/chat-image.web";
 import type { ImageReviewBinding, ImageReviewComment } from "@/attachments/image-review";
 import { useDraftStore } from "@/stores/draft-store";
-import { AttachmentLightbox, type ImageLightboxSource } from "./attachment-lightbox";
+import {
+  AttachmentLightbox,
+  type ImageLightboxSource,
+  type ReviewNavigation,
+} from "./attachment-lightbox";
 import type { ChatImageLightboxProps, ChatImageTarget } from "./chat-image-lightbox";
 
 export function ChatImageLightbox({ target, onClose }: ChatImageLightboxProps) {
@@ -15,35 +24,95 @@ export function ChatImageLightbox({ target, onClose }: ChatImageLightboxProps) {
     target.source.type === "attachment" ? target.source.metadata.id : target.source.uri,
   ]);
   return (
-    <ChatImagePreparation key={key} target={target} draftKey={target.draftKey} onClose={onClose} />
+    <ChatImageSession key={key} target={target} draftKey={target.draftKey} onClose={onClose} />
   );
 }
 
-function ChatImagePreparation({
-  target,
-  draftKey,
-  onClose,
-}: {
+interface ReviewPage {
+  snapshot: ChatImageSnapshot;
+  initial: ImageReviewComment[];
+  comments: ImageReviewComment[];
+}
+
+interface SessionProps {
   target: ChatImageTarget;
   draftKey: string;
   onClose(): void;
-}) {
+}
+
+function ChatImageSession({ target, draftKey, onClose }: SessionProps) {
+  const { gallery } = target;
+  const [index, setIndex] = useState(gallery?.start ?? 0);
+  // Pin only edited pages. Their bytes must stay identical even if a workspace file is replaced.
+  const [pending] = useState(() => new Map<number, ReviewPage>());
+  const [layout] = useState<ReviewNavigation["layout"]>(() => ({}));
+  const move = useCallback(
+    (next: number) => {
+      if (gallery?.entries[next]) setIndex(next);
+    },
+    [gallery],
+  );
+  const navigation = useMemo<ReviewNavigation>(
+    () => ({
+      index,
+      layout,
+      count: gallery?.entries.length ?? 1,
+      otherEdits: pending.size > Number(pending.has(index)),
+      move,
+    }),
+    [index, gallery, pending, move, layout],
+  );
+  useEffect(() => {
+    if (!gallery) return;
+    const timer = setTimeout(() => {
+      for (const i of [index - 1, index + 1]) {
+        if (i === gallery.start || pending.has(i)) continue;
+        // Warm the existing attachment caches, without fetching external URLs.
+        void gallery.entries[i]?.load().catch(() => undefined);
+      }
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [gallery, index, pending]);
+  return (
+    <ChatImagePreparation
+      key={index}
+      target={target}
+      draftKey={draftKey}
+      onClose={onClose}
+      navigation={navigation}
+      pending={pending}
+    />
+  );
+}
+
+interface PageProps extends SessionProps {
+  navigation: ReviewNavigation;
+  pending: Map<number, ReviewPage>;
+}
+
+function ChatImagePreparation({ target, draftKey, onClose, navigation, pending }: PageProps) {
   const { t } = useTranslation();
   const occurrence = useId();
+  const { index } = navigation;
+  const direct = !target.gallery || index === target.gallery.start ? target.source : null;
   const query = useFetchQuery({
-    queryKey: ["chatImageReview", occurrence],
-    queryFn: async ({ signal }) => {
+    queryKey: ["chatImageReview", occurrence, index],
+    queryFn: async ({ signal }): Promise<ReviewPage> => {
+      const retained = pending.get(index);
+      if (retained) return retained;
+      const source = direct ?? (await target.gallery?.entries[index]?.load());
+      if (!source) throw new Error(t("message.imageAddInvalid"));
+      signal.throwIfAborted();
       const snapshot = await prepareChatImage({
         draftKey,
-        ...(target.source.type === "attachment"
-          ? { metadata: target.source.metadata }
-          : { uri: target.source.uri }),
+        ...(source.type === "attachment" ? { metadata: source.metadata } : { uri: source.uri }),
         invalidMessage: t("message.imageAddInvalid"),
         signal,
       });
       const draft = await useDraftStore.getState().hydrateDraftInput({ draftKey });
       const image = await findChatImage({ draftKey, snapshot, draft });
-      return { snapshot, comments: image?.comments ?? [] };
+      const initial = image?.comments ?? [];
+      return { snapshot, initial, comments: initial };
     },
     immutableWhen: () => true,
     dataShape: "value",
@@ -62,42 +131,75 @@ function ChatImagePreparation({
     [query.error, retry, t],
   );
   if (!query.data)
-    return <AttachmentLightbox source={target.source} onClose={onClose} notice={notice} />;
-  return <ChatImageReview draftKey={draftKey} prepared={query.data} onClose={onClose} />;
+    return (
+      <AttachmentLightbox
+        source={direct}
+        onClose={onClose}
+        navigation={navigation}
+        notice={notice}
+      />
+    );
+  return (
+    <ChatImageReview
+      draftKey={draftKey}
+      prepared={query.data}
+      onClose={onClose}
+      navigation={navigation}
+      pending={pending}
+    />
+  );
 }
 
 function ChatImageReview({
   draftKey,
   prepared,
   onClose,
-}: {
-  draftKey: string;
-  prepared: {
-    snapshot: Awaited<ReturnType<typeof prepareChatImage>>;
-    comments: ImageReviewComment[];
-  };
-  onClose(): void;
-}) {
+  navigation,
+  pending,
+}: Omit<PageProps, "target"> & { prepared: ReviewPage }) {
   const [comments, setComments] = useState(prepared.comments);
+  const [initial, setInitial] = useState(prepared.initial);
   const [uri, setUri] = useState<string | null>(null);
+  const { index } = navigation;
   useEffect(() => {
     const value = URL.createObjectURL(prepared.snapshot.blob);
     setUri(value);
     return () => URL.revokeObjectURL(value);
   }, [prepared.snapshot.blob]);
+  const change = useCallback(
+    (updated: ImageReviewComment[]) => {
+      setComments(updated);
+      if (JSON.stringify(updated) === JSON.stringify(initial)) pending.delete(index);
+      else pending.set(index, { snapshot: prepared.snapshot, initial, comments: updated });
+    },
+    [index, initial, pending, prepared.snapshot],
+  );
   const save = useCallback(
     async (updated: ImageReviewComment[]) => {
-      await attachChatImage({ draftKey, snapshot: prepared.snapshot, comments: updated });
+      await attachChatImage({
+        draftKey,
+        snapshot: prepared.snapshot,
+        comments: JSON.stringify(updated) === JSON.stringify(initial) ? undefined : updated,
+      });
+      pending.delete(index);
+      setInitial(updated);
     },
-    [draftKey, prepared.snapshot],
+    [draftKey, prepared.snapshot, pending, index, initial],
   );
   const binding = useMemo<ImageReviewBinding>(
-    () => ({ comments, onChange: setComments, initialComments: prepared.comments, onSave: save }),
-    [comments, prepared.comments, save],
+    () => ({ comments, onChange: change, initialComments: initial, onSave: save }),
+    [comments, change, initial, save],
   );
   const source = useMemo<ImageLightboxSource | null>(
     () => (uri ? { type: "uri", uri } : null),
     [uri],
   );
-  return <AttachmentLightbox source={source} onClose={onClose} review={binding} />;
+  return (
+    <AttachmentLightbox
+      source={source}
+      onClose={onClose}
+      review={binding}
+      navigation={navigation}
+    />
+  );
 }

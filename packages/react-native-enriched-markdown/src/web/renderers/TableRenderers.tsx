@@ -3,19 +3,30 @@ import type { MarkdownStyleInternal } from '../../types/MarkdownStyleInternal';
 import type { ASTNode, RendererProps, RendererMap } from '../types';
 import { tableBodyRowStyle } from '../styles';
 
-const SHORT_COLUMN_NOWRAP_EM = 8.5;
-const SHORT_HEADER_NOWRAP_EM = 8.5;
-const WRAPPING_COLUMN_MIN_EM = 10;
+const SHORT_COLUMN_NOWRAP_EM_COMPACT = 6.5;
+const SHORT_COLUMN_NOWRAP_EM_WIDE = 5.5;
+const SHORT_HEADER_NOWRAP_EM_COMPACT = 6.5;
+const SHORT_HEADER_NOWRAP_EM_WIDE = 4.5;
+const HEAVY_PROSE_DEMAND_EM = 24;
+const HEAVY_PROSE_MIN_EM = 11.5;
+const REFERENCE_TABLE_WIDTH_PX = 760;
+const WIDE_TABLE_MAX_CELL_PADDING_H = 10;
 
 interface CellMetrics {
   maxLineEm: number;
   hasUnmeasurable: boolean;
 }
 
-interface ColumnHint {
+interface ColumnLayout {
   headerNoWrap: boolean;
   bodyNoWrap: boolean;
   minWidth?: number;
+  colWidth?: string;
+}
+
+interface TableLayoutPlan {
+  columns: ColumnLayout[];
+  cellPaddingHorizontalOverride?: number;
 }
 
 function isWideCodePoint(cp: number): boolean {
@@ -49,7 +60,7 @@ function measureTextWidthEm(text: string): number {
   return width;
 }
 
-function measureCell(cellNode: ASTNode): CellMetrics {
+function measureCell(cellNode: ASTNode, codeScale: number): CellMetrics {
   let maxLineEm = 0;
   let currentLineEm = 0;
   let hasUnmeasurable = false;
@@ -69,12 +80,14 @@ function measureCell(cellNode: ASTNode): CellMetrics {
         }
         return;
       case 'Code':
-        // Inline code adds horizontal padding and border chrome (~0.7em).
-        currentLineEm += 0.7;
+        // Inline code renders at codeScale (typically 0.8) plus ~0.67em padding/border chrome.
+        currentLineEm += 0.67;
         if (node.content !== undefined) {
-          currentLineEm += measureTextWidthEm(node.content);
+          currentLineEm += measureTextWidthEm(node.content) * codeScale;
         } else {
+          const before = currentLineEm;
           node.children?.forEach(walk);
+          currentLineEm = before + (currentLineEm - before) * codeScale;
         }
         return;
       case 'Image':
@@ -97,14 +110,47 @@ function measureCell(cellNode: ASTNode): CellMetrics {
   return { maxLineEm, hasUnmeasurable };
 }
 
-function computeTableColumnHints(
+function dampenColumnDemandEm(rawEm: number): number {
+  if (rawEm <= 9) return rawEm;
+  return 9 + Math.pow(rawEm - 9, 0.78);
+}
+
+function resolveWrappingMinEm(
+  maxEm: number,
+  bodyDemandEm: number,
+  colCount: number
+): number {
+  if (bodyDemandEm >= HEAVY_PROSE_DEMAND_EM) {
+    return Math.min(maxEm, HEAVY_PROSE_MIN_EM);
+  }
+  const mediumCap = colCount <= 3 ? 9 : colCount === 4 ? 7 : 5.5;
+  const scaled = Math.max(4.4, Math.min(bodyDemandEm * 0.68, mediumCap));
+  return Math.min(maxEm, scaled);
+}
+
+function computeTableLayoutPlan(
   tableNode: ASTNode,
-  tableStyle: MarkdownStyleInternal['table']
-): ColumnHint[] {
+  style: MarkdownStyleInternal
+): TableLayoutPlan {
+  const tableStyle = style.table;
+  const fontSize =
+    Number.isFinite(tableStyle.fontSize) && tableStyle.fontSize > 0
+      ? tableStyle.fontSize
+      : 14;
+  const codeScale =
+    Number.isFinite(style.code.fontSize) && style.code.fontSize > 0
+      ? style.code.fontSize / fontSize
+      : Number.isFinite(style.code.fontScale) && style.code.fontScale > 0
+        ? style.code.fontScale
+        : 1;
+
   const colMaxEm: number[] = [];
   const colHasUnmeasurable: boolean[] = [];
   const headerMaxEm: number[] = [];
   const headerHasUnmeasurable: boolean[] = [];
+  const bodyMaxEm: number[] = [];
+  const bodySumEm: number[] = [];
+  const bodyCount: number[] = [];
   let colCount = 0;
 
   for (const section of tableNode.children ?? []) {
@@ -118,79 +164,207 @@ function computeTableColumnHints(
 
       for (let i = 0; i < cells.length; i++) {
         const cell = cells[i]!;
-        const metrics = measureCell(cell);
+        const metrics = measureCell(cell, codeScale);
+        const isHeader = isSectionHead || cell.type === 'TableHeaderCell';
+
         colMaxEm[i] = Math.max(colMaxEm[i] ?? 0, metrics.maxLineEm);
         if (metrics.hasUnmeasurable) {
           colHasUnmeasurable[i] = true;
         }
-        if (isSectionHead || cell.type === 'TableHeaderCell') {
+        if (isHeader) {
           headerMaxEm[i] = Math.max(headerMaxEm[i] ?? 0, metrics.maxLineEm);
           if (metrics.hasUnmeasurable) {
             headerHasUnmeasurable[i] = true;
           }
+        } else {
+          bodyMaxEm[i] = Math.max(bodyMaxEm[i] ?? 0, metrics.maxLineEm);
+          bodySumEm[i] = (bodySumEm[i] ?? 0) + metrics.maxLineEm;
+          bodyCount[i] = (bodyCount[i] ?? 0) + 1;
         }
       }
     }
   }
 
-  if (colCount <= 1) return [];
+  if (colCount <= 1) return { columns: [] };
 
-  const fontSize =
-    Number.isFinite(tableStyle.fontSize) && tableStyle.fontSize > 0
-      ? tableStyle.fontSize
-      : 14;
-  const hPad = tableStyle.cellPaddingHorizontal * 2 + tableStyle.borderWidth;
+  const cellPaddingHorizontal =
+    colCount >= 5
+      ? Math.min(tableStyle.cellPaddingHorizontal, WIDE_TABLE_MAX_CELL_PADDING_H)
+      : tableStyle.cellPaddingHorizontal;
+  const cellPaddingHorizontalOverride =
+    cellPaddingHorizontal !== tableStyle.cellPaddingHorizontal
+      ? cellPaddingHorizontal
+      : undefined;
+  const hPad = cellPaddingHorizontal * 2 + tableStyle.borderWidth;
 
-  const hints: ColumnHint[] = new Array(colCount);
+  const shortColNowrapEm =
+    colCount <= 3
+      ? SHORT_COLUMN_NOWRAP_EM_COMPACT
+      : SHORT_COLUMN_NOWRAP_EM_WIDE;
+  const shortHeaderNowrapEm =
+    colCount <= 3
+      ? SHORT_HEADER_NOWRAP_EM_COMPACT
+      : SHORT_HEADER_NOWRAP_EM_WIDE;
+
+  const columns: ColumnLayout[] = new Array(colCount);
+  const wrapIndices: number[] = [];
+  const noWrapIndices: number[] = [];
+  const wrapWeights: number[] = new Array(colCount).fill(0);
+  let noWrapEstPx = 0;
+
   for (let i = 0; i < colCount; i++) {
     const maxEm = colMaxEm[i] ?? 0;
     const hasUnmeasurable = colHasUnmeasurable[i] ?? false;
     const hdrMaxEm = headerMaxEm[i] ?? 0;
     const hdrHasUnmeasurable = headerHasUnmeasurable[i] ?? false;
+    const bodyMax = bodyMaxEm[i] ?? 0;
+    const count = bodyCount[i] ?? 0;
+    const bodyMean = count > 0 ? (bodySumEm[i] ?? 0) / count : 0;
 
-    const nowrap =
-      !hasUnmeasurable && maxEm > 0 && maxEm <= SHORT_COLUMN_NOWRAP_EM;
+    const bodyNoWrap =
+      !hasUnmeasurable && maxEm > 0 && maxEm <= shortColNowrapEm;
     const headerNoWrap =
-      nowrap ||
+      bodyNoWrap ||
       (!hdrHasUnmeasurable &&
         hdrMaxEm > 0 &&
-        hdrMaxEm <= SHORT_HEADER_NOWRAP_EM);
-    const minWidth =
-      !nowrap && maxEm > 0
-        ? Math.ceil(Math.min(maxEm, WRAPPING_COLUMN_MIN_EM) * fontSize + hPad)
-        : undefined;
+        hdrMaxEm <= shortHeaderNowrapEm);
 
-    hints[i] = {
+    if (bodyNoWrap) {
+      noWrapIndices.push(i);
+      noWrapEstPx += Math.ceil(maxEm * fontSize + hPad);
+      columns[i] = {
+        headerNoWrap: true,
+        bodyNoWrap: true,
+      };
+      continue;
+    }
+
+    const bodyDemandEm = bodyMax > 0 ? bodyMean * 0.45 + bodyMax * 0.55 : 0;
+    const headerDemandEm =
+      hdrMaxEm <= 5.5
+        ? hdrMaxEm
+        : Math.min(hdrMaxEm, Math.max(bodyDemandEm, hdrMaxEm * 0.55));
+    const rawDemandEm = Math.max(bodyDemandEm, headerDemandEm);
+
+    let minWidth: number | undefined;
+    if (maxEm > 0) {
+      const minEm = resolveWrappingMinEm(maxEm, bodyDemandEm, colCount);
+      minWidth = Math.ceil(minEm * fontSize + hPad);
+    }
+
+    if (rawDemandEm > 0) {
+      wrapIndices.push(i);
+      wrapWeights[i] = dampenColumnDemandEm(rawDemandEm);
+    }
+
+    columns[i] = {
       headerNoWrap,
-      bodyNoWrap: nowrap,
+      bodyNoWrap: false,
       minWidth,
     };
   }
 
-  return hints;
+  // Only emit <colgroup> width hints when at least one wrapping column exists;
+  // compact nowrap columns shrink tightly via 1% while wrapping columns split
+  // the remaining budget proportionally to their content demand.
+  if (wrapIndices.length > 0) {
+    for (const i of noWrapIndices) {
+      columns[i]!.colWidth = '1%';
+    }
+
+    let totalWeight = 0;
+    for (const i of wrapIndices) {
+      totalWeight += wrapWeights[i]!;
+    }
+
+    if (totalWeight > 0) {
+      const wrapTotalRefPx = Math.max(
+        wrapIndices.length * (hPad + fontSize * 6),
+        REFERENCE_TABLE_WIDTH_PX - noWrapEstPx
+      );
+      const wrapTextBudgetPx = Math.max(
+        wrapIndices.length * fontSize * 4,
+        wrapTotalRefPx - wrapIndices.length * hPad
+      );
+
+      let sumTargetPx = 0;
+      const targetPxByCol = new Map<number, number>();
+      for (const i of wrapIndices) {
+        const targetPx =
+          hPad + wrapTextBudgetPx * (wrapWeights[i]! / totalWeight);
+        targetPxByCol.set(i, targetPx);
+        sumTargetPx += targetPx;
+      }
+
+      const remainingPct = Math.max(10, 100 - noWrapIndices.length);
+      for (const i of wrapIndices) {
+        const pct = (targetPxByCol.get(i)! / sumTargetPx) * remainingPct;
+        columns[i]!.colWidth = `${pct.toFixed(2)}%`;
+      }
+    }
+  }
+
+  return {
+    columns,
+    cellPaddingHorizontalOverride,
+  };
 }
 
 function resolveCellStyle(
   baseStyle: CSSProperties,
-  hint: ColumnHint | undefined,
-  isHeader: boolean
+  hint: ColumnLayout | undefined,
+  isHeader: boolean,
+  cellPaddingVertical: number,
+  cellPaddingHorizontalOverride: number | undefined
 ): CSSProperties {
-  if (!hint) return baseStyle;
-  const nowrap = isHeader ? hint.headerNoWrap : hint.bodyNoWrap;
-  if (!nowrap && hint.minWidth === undefined) return baseStyle;
+  const nowrap = hint ? (isHeader ? hint.headerNoWrap : hint.bodyNoWrap) : false;
+  const minWidth = hint?.minWidth;
+  const balanceHeader = isHeader && !nowrap;
+  if (
+    !nowrap &&
+    !balanceHeader &&
+    minWidth === undefined &&
+    cellPaddingHorizontalOverride === undefined
+  ) {
+    return baseStyle;
+  }
   return {
     ...baseStyle,
+    ...(cellPaddingHorizontalOverride !== undefined
+      ? {
+          padding: `${cellPaddingVertical}px ${cellPaddingHorizontalOverride}px`,
+        }
+      : undefined),
     ...(nowrap ? { whiteSpace: 'nowrap' } : undefined),
-    ...(hint.minWidth !== undefined ? { minWidth: hint.minWidth } : undefined),
+    ...(balanceHeader ? { textWrap: 'balance' } : undefined),
+    ...(minWidth !== undefined ? { minWidth } : undefined),
   };
 }
 
 function TableRenderer({ node, style, styles, renderChildren }: RendererProps) {
-  const columnHints = computeTableColumnHints(node, style.table);
+  const { columns, cellPaddingHorizontalOverride } = computeTableLayoutPlan(
+    node,
+    style
+  );
+  const hasColWidths = columns.some((column) => column.colWidth !== undefined);
 
   return (
     <div style={styles.tableWrapper}>
       <table style={styles.table}>
+        {hasColWidths ? (
+          <colgroup>
+            {columns.map((column, colIndex) => (
+              <col
+                key={`col-${colIndex}`}
+                style={
+                  column.colWidth !== undefined
+                    ? { width: column.colWidth }
+                    : undefined
+                }
+              />
+            ))}
+          </colgroup>
+        ) : null}
         {node.children?.map((sectionNode, sectionIndex) => {
           if (sectionNode.type === 'TableHead') {
             return (
@@ -205,8 +379,10 @@ function TableRenderer({ node, style, styles, renderChildren }: RendererProps) {
                         : styles.tableCell[align];
                       const cellStyle = resolveCellStyle(
                         baseStyle,
-                        columnHints[colIndex],
-                        isHeaderCell
+                        columns[colIndex],
+                        isHeaderCell,
+                        style.table.cellPaddingVertical,
+                        cellPaddingHorizontalOverride
                       );
                       return isHeaderCell ? (
                         <th key={`cell-${colIndex}`} style={cellStyle}>
@@ -240,8 +416,10 @@ function TableRenderer({ node, style, styles, renderChildren }: RendererProps) {
                         : styles.tableCell[align];
                       const cellStyle = resolveCellStyle(
                         baseStyle,
-                        columnHints[colIndex],
-                        isHeaderCell
+                        columns[colIndex],
+                        isHeaderCell,
+                        style.table.cellPaddingVertical,
+                        cellPaddingHorizontalOverride
                       );
                       return isHeaderCell ? (
                         <th key={`cell-${colIndex}`} style={cellStyle}>

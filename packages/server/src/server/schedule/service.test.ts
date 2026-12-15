@@ -132,7 +132,7 @@ function createScheduleService(options: TestScheduleServiceOptions): ScheduleSer
       cwd: input.cwd,
       kind: "directory",
       displayName: "test-project",
-      title: input.firstAgentContext.prompt,
+      title: input.title ?? input.firstAgentContext.prompt,
       branch: null,
       baseBranch: null,
       createdAt: timestamp,
@@ -251,7 +251,7 @@ async function createRegistryBackedScheduleWorkspaceDeps(rootDir: string): Promi
     createDirectoryWorkspace: async (input) => {
       return workspaceProvisioning.createWorkspaceForDirectory(
         input.cwd,
-        input.firstAgentContext.prompt,
+        input.title ?? input.firstAgentContext.prompt,
       );
     },
     createArchiveWorkspace:
@@ -1050,6 +1050,203 @@ describe("ScheduleService", () => {
     expect(agentId).toMatch(/^[0-9a-f-]{36}$/);
     const storedAgent = await agentStorage.get(agentId!);
     expect(storedAgent?.title).toBe("Audit flaky checkout flow");
+  });
+
+  test("titles named scheduled runs with schedule name and timezone date for workspace and agent", async () => {
+    const manager = new AgentManager({
+      logger: createTestLogger(),
+      clients: createTestAgentClients(),
+      registry: agentStorage,
+    });
+    const { workspaceRegistry, createDirectoryWorkspace: createScheduleDirectoryWorkspace } =
+      await createRegistryBackedScheduleWorkspaceDeps(tempDir);
+    const workspaceInputs: Array<{ cwd: string; title?: string | null }> = [];
+    const service = createScheduleService({
+      paseoHome: tempDir,
+      logger: createTestLogger(),
+      agentManager: manager,
+      agentStorage,
+      providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+      createDirectoryWorkspace: async (input) => {
+        workspaceInputs.push({ cwd: input.cwd, title: input.title });
+        return createScheduleDirectoryWorkspace(input);
+      },
+      now: () => now,
+    });
+
+    const created = await service.create({
+      name: "定时 | 华为元服务激励每日巡检",
+      prompt: "检查巡检任务并输出日报",
+      cadence: { type: "cron", expression: "0 10 * * *", timezone: "Asia/Shanghai" },
+      target: {
+        type: "new-agent",
+        config: {
+          provider: "claude",
+          model: "test-model",
+          cwd: tempDir,
+          archiveOnFinish: false,
+        },
+      },
+      runOnCreate: false,
+    });
+
+    await service.start();
+    onTestFinished(() => service.stop());
+
+    // 2026-12-13T16:30:00.000Z is 2026-12-14 00:30 in Asia/Shanghai.
+    now = new Date("2026-12-13T16:30:00.000Z");
+    const ran = await service.runOnce(created.id);
+    const run = ran.runs[0]!;
+    const expectedTitle = "定时 | 华为元服务激励每日巡检 (12-14)";
+
+    expect(workspaceInputs).toEqual([{ cwd: tempDir, title: expectedTitle }]);
+    expect((await workspaceRegistry.get(run.workspaceId!))?.title).toBe(expectedTitle);
+    expect((await agentStorage.get(run.agentId!))?.title).toBe(expectedTitle);
+  });
+
+  test("prefers updated schedule name over stale config.title and clears matching config.title on update", async () => {
+    const manager = new AgentManager({
+      logger: createTestLogger(),
+      clients: createTestAgentClients(),
+      registry: agentStorage,
+    });
+    const { workspaceRegistry, createDirectoryWorkspace: createScheduleDirectoryWorkspace } =
+      await createRegistryBackedScheduleWorkspaceDeps(tempDir);
+    const service = createScheduleService({
+      paseoHome: tempDir,
+      logger: createTestLogger(),
+      agentManager: manager,
+      agentStorage,
+      providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+      createDirectoryWorkspace: createScheduleDirectoryWorkspace,
+      now: () => now,
+    });
+
+    const created = await service.create({
+      name: "旧计划名",
+      prompt: "Prompt fallback line",
+      cadence: { type: "cron", expression: "0 10 * * *", timezone: "Asia/Shanghai" },
+      target: {
+        type: "new-agent",
+        config: {
+          provider: "claude",
+          model: "test-model",
+          cwd: tempDir,
+          title: "旧计划名",
+          archiveOnFinish: false,
+        },
+      },
+      runOnCreate: false,
+    });
+
+    const renamed = await service.update({ id: created.id, name: "新计划名" });
+    expect(renamed.target.type === "new-agent" ? renamed.target.config.title : undefined).toBe(
+      undefined,
+    );
+
+    await service.start();
+    onTestFinished(() => service.stop());
+
+    now = new Date("2026-12-13T02:00:00.000Z");
+    const ran = await service.runOnce(created.id);
+    const run = ran.runs[0]!;
+    expect((await workspaceRegistry.get(run.workspaceId!))?.title).toBe("新计划名 (12-13)");
+    expect((await agentStorage.get(run.agentId!))?.title).toBe("新计划名 (12-13)");
+
+    const createdToClear = await service.create({
+      name: "将被清空的名称",
+      prompt: "Fallback prompt title",
+      cadence: { type: "cron", expression: "0 10 * * *", timezone: "Asia/Shanghai" },
+      target: {
+        type: "new-agent",
+        config: {
+          provider: "claude",
+          model: "test-model",
+          cwd: tempDir,
+          title: "将被清空的名称",
+          archiveOnFinish: false,
+        },
+      },
+      runOnCreate: false,
+    });
+    const cleared = await service.update({ id: createdToClear.id, name: null });
+    expect(cleared.name).toBeNull();
+    expect(cleared.target.type === "new-agent" ? cleared.target.config.title : undefined).toBe(
+      undefined,
+    );
+    const clearedRun = (await service.runOnce(createdToClear.id)).runs[0]!;
+    expect((await agentStorage.get(clearedRun.agentId!))?.title).toBe("Fallback prompt title");
+  });
+
+  test("clamps long schedule names while preserving the date suffix and forwards title to worktree runs", async () => {
+    const manager = new AgentManager({
+      logger: createTestLogger(),
+      clients: createTestAgentClients(),
+      registry: agentStorage,
+    });
+    const worktreeInputs: Array<{ cwd: string; title?: string | null }> = [];
+    const service = createScheduleService({
+      paseoHome: tempDir,
+      logger: createTestLogger(),
+      agentManager: manager,
+      agentStorage,
+      providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+      createPaseoWorktreeWorkspace: async (input) => {
+        worktreeInputs.push({ cwd: input.cwd, title: input.title });
+        const timestamp = now.toISOString();
+        return {
+          workspace: {
+            workspaceId: "wks_schedule_worktree_title",
+            projectId: "test-project",
+            cwd: input.cwd,
+            kind: "worktree",
+            displayName: "test-project",
+            title: input.title ?? null,
+            branch: "schedule-test",
+            baseBranch: "main",
+            createdAt: timestamp,
+            updatedAt: timestamp,
+            archivedAt: null,
+          },
+          worktree: { branchName: "schedule-test", worktreePath: input.cwd },
+          intent: { kind: "branch-off", baseBranch: "main", branchName: "schedule-test" },
+          repoRoot: input.cwd,
+          created: true,
+        };
+      },
+      now: () => now,
+    });
+
+    const longName = "巡".repeat(250);
+    const created = await service.create({
+      name: longName,
+      prompt: "Long schedule prompt",
+      cadence: { type: "cron", expression: "0 10 * * *", timezone: "Asia/Shanghai" },
+      target: {
+        type: "new-agent",
+        config: {
+          provider: "claude",
+          model: "test-model",
+          cwd: tempDir,
+          isolation: "worktree",
+          archiveOnFinish: false,
+        },
+      },
+      runOnCreate: false,
+    });
+
+    await service.start();
+    onTestFinished(() => service.stop());
+
+    now = new Date("2026-12-13T02:00:00.000Z");
+    const ran = await service.runOnce(created.id);
+    const agent = await agentStorage.get(ran.runs[0]!.agentId!);
+
+    expect(worktreeInputs).toHaveLength(1);
+    const expectedTitle = `${"巡".repeat(192)} (12-13)`;
+    expect(expectedTitle.length).toBe(200);
+    expect(worktreeInputs[0]?.title).toBe(expectedTitle);
+    expect(agent?.title).toBe(expectedTitle);
   });
 
   test("new-agent schedule records create no workspace until run time", async () => {

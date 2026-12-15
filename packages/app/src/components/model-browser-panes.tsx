@@ -105,6 +105,9 @@ export interface ModelPickerActions {
 }
 
 export interface DesktopModelPickerProps extends ModelPickerActions {
+  onBrowseAll?: () => void;
+  browseProfiles?: boolean;
+  browseProviders?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   anchorRef: RefObject<View | null>;
@@ -134,13 +137,17 @@ export function DesktopModelPicker({
   profiles,
   serverId,
   toggleActionId,
+  onBrowseAll,
+  browseProviders,
+  browseProfiles,
   ...actions
 }: DesktopModelPickerProps) {
+  const { t } = useTranslation();
   const input = useMemo<ModelPickerInput<AgentProfilePickerRow>>(
     () => ({
       providers,
       profiles: profiles?.rows ?? null,
-      canCreateProfile: Boolean(actions.onEditProfiles),
+      canCreateProfile: Boolean(actions.onEditProfiles && profiles),
       selectedProvider,
       selectedModel,
     }),
@@ -169,18 +176,35 @@ export function DesktopModelPicker({
       desktopPlacement={desktopPlacement}
       desktopMinWidth={layout === "twoPane" ? TWO_PANE_WIDTH : SINGLE_PANE_WIDTH}
       desktopLockWidth
-      desktopFixedHeight={height}
+      desktopFixedHeight={height + (onBrowseAll ? MODEL_PICKER_ROW_HEIGHT : 0)}
       desktopChildrenScrollEnabled={false}
       keyboard={keyboard}
     >
       <KeyboardToggleClose actionId={toggleActionId} onClose={close} />
       <ModelPickerBody
+        key={onBrowseAll ? "quick" : "all"}
         input={input}
         pickerHeight={height}
         serverId={serverId}
         keyboardHandlerRef={keyboardHandlerRef}
         {...actions}
       />
+      {onBrowseAll ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          leftIcon={Layers}
+          onPress={onBrowseAll}
+          testID="model-picker-browse-all"
+        >
+          {[
+            browseProviders && t("modelSelector.providers"),
+            browseProfiles && t("modelSelector.profiles"),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </Button>
+      ) : null}
     </Combobox>
   );
 }

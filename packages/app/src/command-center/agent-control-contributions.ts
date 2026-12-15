@@ -12,7 +12,6 @@ import {
   isPlanningAgentMode,
   PLAN_MODE_FEATURE_ID,
   resolveNonPlanningModeId,
-  selectableComposerModes,
 } from "@/agent-controls/policy";
 import type { CommandCenterContribution, CommandCenterIcon } from "./contributions";
 import { COMMAND_CENTER_MODELS_SUBLIST_ID, COMMAND_CENTER_PROFILES_SUBLIST_ID } from "./sublist";
@@ -325,7 +324,7 @@ function buildThinkingGroup(source: AgentControlContributionSource): CommandCent
 function buildModeGroup(source: AgentControlContributionSource): CommandCenterChoiceGroup {
   const modes = source.modes;
   const choices = modes
-    ? selectableComposerModes(source.provider, modes.options)
+    ? modes.options
         .filter((mode) => source.provider === "claude" || !isPlanningAgentMode(mode))
         .map(
           (mode): CommandCenterChoice => ({

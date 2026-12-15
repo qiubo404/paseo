@@ -40,15 +40,23 @@ describe("resolveAgentModeShortcut", () => {
   });
 
   it.each([
-    ["plan", "bypassPermissions"],
+    ["plan", "default"],
+    ["default", "acceptEdits"],
+    ["acceptEdits", "auto"],
+    ["auto", "bypassPermissions"],
     ["bypassPermissions", "plan"],
-    ["default", "plan"],
   ])("cycles Claude from %s to %s", (selectedMode, modeId) => {
     expect(
       resolveAgentModeShortcut({
         provider: "claude",
         planMode: undefined,
-        modeOptions: [...MODES, { id: "bypassPermissions", label: "Bypass" }],
+        modeOptions: [
+          PLAN_MODE,
+          { id: "default", label: "Always Ask" },
+          { id: "acceptEdits", label: "Accept File Edits" },
+          { id: "auto", label: "Auto" },
+          { id: "bypassPermissions", label: "Bypass" },
+        ],
         selectedMode,
       }),
     ).toEqual({ type: "mode", modeId });

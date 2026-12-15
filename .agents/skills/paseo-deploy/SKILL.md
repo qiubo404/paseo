@@ -17,6 +17,13 @@ description: 本机桌面版修改、构建、替换部署，以及旧版本与�
 - 保留已有源码改动、项目、会话和设置；本机部署不扩大为远端主机升级或公开发布，公开发布另按用户请求使用 `$paseo-release-beta` 或 `$paseo-release-stable`
 - 重启共享后台会影响运行中的会话，必须有用户授权；已有明确授权可沿用，不因超时自行重启
 
+## 本机固定签名
+
+- 完整构建用 `bash scripts/build-review-desktop.sh`。只更新前端时用 `bash scripts/build-review-desktop.sh --web-only`，脚本会先校验已安装版本，在 staging 副本内替换 `app-dist` 并重新签名。两种构建共用同一输出目录，构建前处理上次遗留的 staging 包。
+- 签名使用当前用户登录钥匙串中的 `Paseo Review Local Code Signing`。公钥证书指纹在 `~/Library/Application Support/Paseo Review Signing/identity.sha1`，该目录不属于部署缓存。系统可能不将本机自签证书列为受信任身份，使用 `node scripts/sign-review-desktop.mjs check` 检查固定身份。避免设置系统根信任。
+- 切换前对构建包、切换后对安装包分别执行 `node scripts/sign-review-desktop.mjs verify "$APP"`，其中 `APP` 是目标包的绝对路径。保留主程序及所有 Helper 的标识和证书约束，覆盖时带上已签名的可执行文件与签名目录。前端更新只需同步 `Contents/Resources/app-dist`、`Contents/MacOS/Paseo Review` 和 `Contents/_CodeSignature`。
+- 若指纹缺失、证书过期、私钥不可用或签名校验失败，停止切换并保留可用安装。禁止自动创建新身份、改写指纹或退回临时签名（包括 `codesign -s -`）。换证或迁移机器需明确告知用户可能重新触发隐私授权。不要清空系统隐私授权记录。
+
 ## 构建与切换
 
 1. 修改前记录当前应用完整路径、版本、bundle ID、关键文件摘要、后台及客户端 PID，并建立本次清理清单，记录本次产生的应用包、构建输出及临时任务目录路径

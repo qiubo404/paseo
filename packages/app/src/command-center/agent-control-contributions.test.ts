@@ -333,7 +333,7 @@ describe("Command Center agent-control contributions", () => {
     expect(singleOption.filter((contribution) => contribution.group === "thinking")).toEqual([]);
   });
 
-  it("offers Plan and Bypass in order with neither selected for a hidden Claude mode", () => {
+  it("offers all Claude modes in host order with the current mode selected", () => {
     const selections: string[] = [];
     const contributions = buildAgentControlContributions(
       makeSource({
@@ -356,14 +356,16 @@ describe("Command Center agent-control contributions", () => {
         selected: selected(contribution),
       })),
     ).toEqual([
-      { id: "modes:plan", path: ["Mode", "Plan mode"], selected: false },
       {
         id: "modes:bypassPermissions",
         path: ["Mode", "Bypass"],
         selected: false,
       },
+      { id: "modes:plan", path: ["Mode", "Plan mode"], selected: false },
+      { id: "modes:default", path: ["Mode", "Always ask"], selected: true },
+      { id: "modes:acceptEdits", path: ["Mode", "Accept file edits"], selected: false },
     ]);
-    contributions[1].run?.();
+    contributions[0].run?.();
     expect(selections).toEqual(["bypassPermissions"]);
   });
 

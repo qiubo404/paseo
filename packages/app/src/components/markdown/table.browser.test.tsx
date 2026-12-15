@@ -222,4 +222,38 @@ describe("web Markdown table layout", () => {
 
     expect(wrapper.scrollWidth).toBeLessThanOrEqual(wrapper.clientWidth + 1);
   });
+
+  it("allocates widths proportionally on a 5-column Chinese dashboard table without horizontal overflow at desktop widths", () => {
+    const dashboardTable = [
+      "| 应用（工程标识） | 服务号 / 关联状态 | 累计发文（1月/2月） | 当月累计 UV（昨日 / 7日） | 相对 11 月进度 & 风险评估 |",
+      "| --- | --- | --- | ---: | --- |",
+      "| **AI图片生成器**（`tpsc_atomic`，★ 首批试点） | 审核中 / 未关联（0 元基础版） | `0/100` · `0/200` | `5,138`（`427` / `3,184`） | 达 11 月 `43.0%`（领先时间进度 `+2.4pct`；外推全月约 `12.6k`，低于 1 月目标 `≥13,142` / 2 月 `≥14,336`，存在落后风险） |",
+      "| 黄金实时金价（`jjhq_atomic`） | 暂不开通（实查 0 个） | 暂缓 | `290,964`（`49,175` / `193,151`） | 体量强劲（10 月 `202,610`），无落后风险 |",
+      "| AI发型设计师（`fxsj_atomic`） | 暂不开通（实查 0 个） | 暂缓 | `31,877`（`2,206` / `17,062`） | 达 11 月 `63.0%`（大幅领先 `+22.4pct`，1 月目标 `≥55,663`） |",
+      "| 五行穿衣颜色搭配（`wxcy2_atomic`） | 暂不开通（实查 0 个） | 暂缓 | `1,415`（`591` / `1,219`） | 达 11 月 `79.3%`（领先 `+38.7pct`，但自然拉新偏缓，1 月目标 `≥2,000` / 2 月 `≥3,000` 仍需持续导流） |",
+    ].join("\n");
+
+    for (const widthPx of [740, 820]) {
+      const container = renderTableMarkdown(dashboardTable, widthPx);
+      const table = container.querySelector("table")!;
+      const wrapper = table.parentElement as HTMLElement;
+      const headers = Array.from(table.querySelectorAll("thead th"));
+      const widths = headers.map((header) => header.getBoundingClientRect().width);
+
+      // Must fit completely inside desktop chat width with zero horizontal scrollbar.
+      expect(wrapper.scrollWidth).toBeLessThanOrEqual(wrapper.clientWidth + 1);
+      // Sparse short-body column ("累计发文") must stay compact instead of bloating to ~175px.
+      expect(widths[2]!).toBeLessThan(125);
+      // Heavy prose column ("相对 11 月进度 & 风险评估") must receive significantly more width than sparse/medium columns.
+      expect(widths[4]!).toBeGreaterThan(widths[2]! * 1.9);
+      expect(widths[4]!).toBeGreaterThanOrEqual(215);
+    }
+
+    // At narrow mobile widths (360px), the 5-column table still scrolls instead of crushing columns into single-character strips.
+    const narrowContainer = renderTableMarkdown(dashboardTable, 360);
+    const narrowTable = narrowContainer.querySelector("table")!;
+    const narrowWrapper = narrowTable.parentElement as HTMLElement;
+    expect(narrowWrapper.getBoundingClientRect().width).toBeLessThanOrEqual(361);
+    expect(narrowWrapper.scrollWidth).toBeGreaterThan(narrowWrapper.clientWidth);
+  });
 });
