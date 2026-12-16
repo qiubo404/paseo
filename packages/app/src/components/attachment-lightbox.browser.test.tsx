@@ -5,7 +5,7 @@ import { KeyboardRoot } from "@/keyboard";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useDraftStore } from "@/stores/draft-store";
 import { ChatImageLightbox } from "./chat-image-lightbox.web";
-import React, { act, useCallback, useState } from "react";
+import React, { act, useCallback, useMemo, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { persistAttachmentFromBlob } from "@/attachments/service";
@@ -16,6 +16,7 @@ import { RetainedPanelActivity } from "@/components/retained-panel";
 import { RetainedChatContent as NativeChatContent } from "@/panels/retained-chat-content.native";
 import { RetainedChatContent as WebChatContent } from "@/panels/retained-chat-content.web";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
+import type { ImageReviewBinding, ImageReviewComment } from "@/attachments/image-review";
 import { AttachmentLightbox, type ImageLightboxSource } from "./attachment-lightbox";
 
 interface FrameSample {
@@ -338,4 +339,108 @@ it("collects uploads and Markdown images in conversation order, excluding code s
     "https://example.com/a.png",
   ]);
   expect(entries[0]?.occurrence).not.toBe(entries[3]?.occurrence);
+});
+
+function ComposerReviewHarness({ uri, onClose }: { uri: string; onClose(): void }) {
+  const [comments, setComments] = useState<ImageReviewComment[]>([]);
+  const source = useMemo<ImageLightboxSource>(() => ({ type: "uri", uri }), [uri]);
+  const review = useMemo<ImageReviewBinding>(
+    () => ({ comments, onChange: setComments }),
+    [comments],
+  );
+  return <AttachmentLightbox source={source} onClose={onClose} review={review} />;
+}
+
+it("commits a comment on first Enter and finishes composer image review on second Enter", async () => {
+  await page.viewport(1200, 850);
+  const uri = URL.createObjectURL(await createPng(600, 400));
+  const close = vi.fn();
+  const get = (id: string) => page.getByTestId("image-review-" + id);
+  try {
+    await act(async () =>
+      root.render(
+        <CoreRegistriesProvider>
+          <KeyboardRoot>
+            <SafeAreaProvider>
+              <WindowLayoutProvider>
+                <ComposerReviewHarness uri={uri} onClose={close} />
+              </WindowLayoutProvider>
+            </SafeAreaProvider>
+          </KeyboardRoot>
+        </CoreRegistriesProvider>,
+      ),
+    );
+    await expect.element(get("done")).toBeVisible();
+    await page.getByTestId("attachment-lightbox-image").click({ position: { x: 40, y: 40 } });
+    await get("comment").fill("tighten spacing");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(get("comment")).not.toBeInTheDocument();
+    await expect.element(get("pin-1")).toBeVisible();
+    expect(close).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{Tab}");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(get("comment")).toHaveValue("tighten spacing");
+    expect(close).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{Enter}");
+    await expect.element(get("comment")).not.toBeInTheDocument();
+
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  } finally {
+    URL.revokeObjectURL(uri);
+  }
+});
+
+it("saves chat image review on Enter after committing a comment, without hijacking Close", async () => {
+  await page.viewport(1200, 850);
+  const draftKey = buildDraftStoreKey({ serverId: "test", agentId: crypto.randomUUID() });
+  const uri = URL.createObjectURL(await createPng(480, 360));
+  const close = vi.fn();
+  const target = Object.freeze({
+    draftKey,
+    source: { type: "uri" as const, uri },
+  });
+  const client = new QueryClient();
+  const get = (id: string) => page.getByTestId("image-review-" + id);
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <CoreRegistriesProvider>
+            <KeyboardRoot>
+              <SafeAreaProvider>
+                <WindowLayoutProvider>
+                  <ChatImageLightbox target={target} onClose={close} />
+                </WindowLayoutProvider>
+              </SafeAreaProvider>
+            </KeyboardRoot>
+          </CoreRegistriesProvider>
+        </QueryClientProvider>,
+      ),
+    );
+    await expect.element(get("done")).toBeEnabled();
+    await page.getByTestId("attachment-lightbox-image").click({ position: { x: 30, y: 30 } });
+    await get("comment").fill("update badge");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(get("pin-1")).toBeVisible();
+    expect(close).not.toHaveBeenCalled();
+
+    (get("close").element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(get("toolbar")).not.toBeInTheDocument();
+    expect(close).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(get("toolbar")).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+    const attachments = useDraftStore.getState().getDraftInput(draftKey)?.attachments;
+    expect(attachments).toHaveLength(1);
+    expect(attachments?.[0]).toMatchObject({ kind: "image", comments: [{ text: "update badge" }] });
+  } finally {
+    URL.revokeObjectURL(uri);
+    client.clear();
+  }
 });

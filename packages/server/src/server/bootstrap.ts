@@ -721,6 +721,7 @@ async function assemblePaseoDaemon({
     tunnelManager,
     usageAgents: {
       hasAgent: (id) => agentManager.getAgent(id) !== null,
+      hasStoredAgent: async (id) => (await agentStorage.get(id)) !== null,
       usageSession: (id) => agentManager.usageSession(id),
       providerEnvironments: () => providerSnapshotManager.listProviderEnvironments(),
       resolveLaunch: (provider) => providerSnapshotManager.resolveUsageLaunch(provider),

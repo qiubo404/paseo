@@ -5,7 +5,15 @@ import { ImageReviewActions } from "./image-review-actions";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useImageReview } from "./image-review";
 import type { ImageReviewBinding } from "@/attachments/image-review";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Pressable, Text, View, type LayoutChangeEvent } from "react-native";
 import { createPortal } from "react-dom";
 import { Modal } from "@/components/ui/modal";
@@ -51,6 +59,12 @@ interface AttachmentLightboxProps {
 
 const REVIEW_ACTIONS_WIDTH = 104;
 const WEB_NON_FOCUSABLE_TAB_INDEX = isWeb ? -1 : undefined;
+const TAKES_TYPING = 'input, textarea, select, [contenteditable="true"]';
+const ACTIVATES_ON_ENTER =
+  'button, a[href], [role="button"], [role="link"], [role="tab"], [role="combobox"], [role="menuitem"]';
+const PRIMARY_REVIEW_ACTION = '[data-testid="image-review-done"]';
+const SECONDARY_REVIEW_ACTION =
+  '[data-testid="image-review-close"], [data-testid="image-review-previous"], [data-testid="image-review-next"]';
 const LIGHTBOX_VIEWPORT = {
   fit: { padding: SPACING[4], maxWidth: 960, maxHeight: 640 },
   toolbarPlacement: "top" as const,
@@ -59,6 +73,33 @@ const REVIEW_VIEWPORT = {
   fit: { padding: SPACING[2] },
   toolbarPlacement: "bottom" as const,
 };
+
+function isPlainKeyPress(event: KeyboardInputEvent): boolean {
+  return !event.isComposing && !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey;
+}
+
+function shouldYieldEnterToFocusedElement(keyboardFocused: boolean): boolean {
+  if (!isWeb || typeof document === "undefined") return false;
+  const focused = document.activeElement;
+  if (!focused) return false;
+  if (focused.closest(TAKES_TYPING)) return true;
+  if (focused.closest(PRIMARY_REVIEW_ACTION)) return false;
+  if (focused.closest(SECONDARY_REVIEW_ACTION)) return true;
+  return keyboardFocused && Boolean(focused.closest(ACTIVATES_ON_ENTER));
+}
+
+function canSubmitReviewWithEnter(input: {
+  review?: ImageReviewBinding;
+  navigation?: ReviewNavigation;
+  isEditing: boolean;
+  failed: boolean;
+  dirty: boolean;
+  saveKind: ImageReviewSaveState["kind"];
+}): boolean {
+  const { review, navigation, isEditing, failed, dirty, saveKind } = input;
+  if (!review || isEditing || saveKind === "saving" || saveKind === "confirm") return false;
+  return navigation ? !failed : !review.onSave || dirty;
+}
 
 function imageDestination({ index, count }: ReviewNavigation, key: string) {
   switch (key) {
@@ -78,20 +119,75 @@ function useImageNavigation({
   navigation,
   flush,
   submission,
+  canSubmit,
   isEditing,
   cancel,
   open,
+  sourceKey,
   modalLayer,
 }: {
   navigation?: ReviewNavigation;
   flush(): void;
   submission: ReturnType<typeof useImageReviewSubmission>;
+  canSubmit: boolean;
   isEditing: boolean;
   cancel(): void;
   open: boolean;
+  sourceKey: string | null;
   modalLayer: number;
 }) {
-  const { state: saveState, close } = submission;
+  const { state: saveState, close, save } = submission;
+  const scopeRef = useRef<HTMLElement | null>(null);
+  const pointerActiveRef = useRef(false);
+  const keyboardFocusedRef = useRef(false);
+
+  useEffect(() => {
+    keyboardFocusedRef.current = false;
+  }, [open, sourceKey, isEditing]);
+
+  useEffect(() => {
+    if (!open || !isWeb || typeof window === "undefined" || typeof document === "undefined") return;
+    let releaseTimer: ReturnType<typeof setTimeout> | null = null;
+    const onPointerDown = () => {
+      if (releaseTimer !== null) clearTimeout(releaseTimer);
+      pointerActiveRef.current = true;
+      keyboardFocusedRef.current = false;
+    };
+    const onPointerRelease = () => {
+      if (releaseTimer !== null) clearTimeout(releaseTimer);
+      releaseTimer = setTimeout(() => {
+        pointerActiveRef.current = false;
+        releaseTimer = null;
+      }, 0);
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      const scope = scopeRef.current;
+      if (
+        scope &&
+        typeof Element !== "undefined" &&
+        target instanceof Element &&
+        scope.contains(target) &&
+        target.closest(ACTIVATES_ON_ENTER)
+      ) {
+        keyboardFocusedRef.current = !pointerActiveRef.current;
+        return;
+      }
+      keyboardFocusedRef.current = false;
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("pointerup", onPointerRelease, true);
+    window.addEventListener("pointercancel", onPointerRelease, true);
+    document.addEventListener("focusin", onFocusIn, true);
+    return () => {
+      if (releaseTimer !== null) clearTimeout(releaseTimer);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("pointerup", onPointerRelease, true);
+      window.removeEventListener("pointercancel", onPointerRelease, true);
+      document.removeEventListener("focusin", onFocusIn, true);
+    };
+  }, [open]);
+
   const go = useCallback(
     (index: number) => {
       if (
@@ -110,17 +206,21 @@ function useImageNavigation({
   );
   const handleOverlayKeyDown = useCallback(
     (event: KeyboardInputEvent) => {
-      if (event.key !== "Escape") {
+      if (event.key === "Enter") {
         if (
-          !navigation ||
-          navigation.count < 2 ||
-          isEditing ||
-          event.isComposing ||
-          event.altKey ||
-          event.metaKey ||
-          event.ctrlKey ||
-          event.shiftKey
+          !canSubmit ||
+          event.repeat ||
+          !isPlainKeyPress(event) ||
+          shouldYieldEnterToFocusedElement(keyboardFocusedRef.current)
         )
+          return false;
+        event.preventDefault();
+        event.stopPropagation();
+        save();
+        return true;
+      }
+      if (event.key !== "Escape") {
+        if (!navigation || navigation.count < 2 || isEditing || !isPlainKeyPress(event))
           return false;
         const dest = imageDestination(navigation, event.key);
         if (dest === null) return false;
@@ -136,19 +236,39 @@ function useImageNavigation({
       else close();
       return true;
     },
-    [close, isEditing, cancel, submission, navigation, go],
+    [canSubmit, close, save, isEditing, cancel, submission, navigation, go],
   );
+  const overlayKeys = useMemo(() => {
+    const keys = ["Escape"];
+    if (canSubmit) keys.push("Enter");
+    if (navigation && navigation.count > 1 && !isEditing) {
+      keys.push("ArrowLeft", "ArrowRight", "Home", "End");
+    }
+    return keys;
+  }, [canSubmit, navigation, isEditing]);
   const overlayHandle = useOverlayRegistration({
-    keys:
-      navigation && navigation.count > 1
-        ? ["Escape", "ArrowLeft", "ArrowRight", "Home", "End"]
-        : ["Escape"],
+    keys: overlayKeys,
     active: open,
     layer: modalLayer,
     onKeyDown: handleOverlayKeyDown,
   });
+  const setOverlayRef = useCallback(
+    (node: unknown) => {
+      scopeRef.current =
+        isWeb && typeof HTMLElement !== "undefined" && node instanceof HTMLElement ? node : null;
+      overlayHandle.ref(node);
+    },
+    [overlayHandle],
+  );
+  useLayoutEffect(() => {
+    if (!open || !isWeb || typeof document === "undefined") return;
+    const scope = scopeRef.current;
+    if (scope && !scope.contains(document.activeElement)) {
+      scope.focus({ preventScroll: true });
+    }
+  }, [open, sourceKey]);
 
-  return { overlayHandle, go };
+  return { overlayRef: setOverlayRef, go };
 }
 
 function useLightboxImage(source: ImageLightboxSource | null) {
@@ -214,13 +334,23 @@ export function AttachmentLightbox({
     if ((source || navigation) && !panelActive && !retainReview) onClose();
   }, [onClose, panelActive, isEditing, dirty, saveState.kind, source, navigation]);
 
-  const { overlayHandle, go } = useImageNavigation({
+  const canSubmit = canSubmitReviewWithEnter({
+    review,
+    navigation,
+    isEditing,
+    failed,
+    dirty,
+    saveKind: saveState.kind,
+  });
+  const { overlayRef, go } = useImageNavigation({
     navigation,
     flush: imageReview.save,
     submission,
+    canSubmit,
     isEditing,
     cancel,
     open,
+    sourceKey,
     modalLayer,
   });
   const inReview = Boolean(review || navigation);
@@ -318,7 +448,7 @@ export function AttachmentLightbox({
     </View>
   );
   const viewer = (
-    <View ref={overlayHandle.ref} tabIndex={WEB_NON_FOCUSABLE_TAB_INDEX} style={styles.root}>
+    <View ref={overlayRef} tabIndex={WEB_NON_FOCUSABLE_TAB_INDEX} style={styles.root}>
       <Pressable
         testID="attachment-lightbox-backdrop"
         tabIndex={WEB_NON_FOCUSABLE_TAB_INDEX}

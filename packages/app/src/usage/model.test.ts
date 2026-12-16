@@ -24,6 +24,7 @@ import {
 import type { UsageReportEntry, UsageWindow } from "./types";
 import {
   createUsageRefreshScheduler,
+  resolveSidebarUsageTarget,
   USAGE_IDLE_TIMEOUT_MS,
   USAGE_REFRESH_INTERVAL_MS,
   type UsageRefreshTarget,
@@ -37,6 +38,7 @@ describe("sidebar usage refresh scheduling", () => {
     const state = {
       now: 1_000_000,
       idleMs: 0 as number | null,
+      connectionEpoch: 1,
       eligible: true,
       updatedAt: 0,
       idleRead: () => Promise.resolve(state.idleMs),
@@ -46,6 +48,7 @@ describe("sidebar usage refresh scheduling", () => {
     const scheduler = createUsageRefreshScheduler({
       now: () => state.now,
       readIdleMs: () => state.idleRead(),
+      connectionEpoch: () => state.connectionEpoch,
       canRefresh: () => state.eligible,
       updatedAt: () => state.updatedAt,
       fetch: async (target, force) => {
@@ -55,6 +58,15 @@ describe("sidebar usage refresh scheduling", () => {
     });
     return { state, calls, ...scheduler };
   }
+
+  it("keeps a closed chat on its own host and restores its account scope on resume", () => {
+    const chat = { ...other, usageScopeKey: "previous" };
+    expect(resolveSidebarUsageTarget(chat, true, "local")).toEqual({ serverId: "remote" });
+    const resumed = { ...chat, usageScopeKey: "new" };
+    expect(resolveSidebarUsageTarget(resumed, false, "local")).toEqual(resumed);
+    expect(resolveSidebarUsageTarget(null, false, "local")).toEqual({ serverId: "local" });
+    expect(resolveSidebarUsageTarget(null, false, null)).toBeNull();
+  });
 
   it("shares one read for both windows and polls only after five minutes", async () => {
     const { state, calls, refresh } = setup();
@@ -140,6 +152,38 @@ describe("sidebar usage refresh scheduling", () => {
     state.fetch = async () => {};
     await refresh(local, { force: true });
     expect(calls).toHaveLength(2);
+  });
+
+  it("reads once on reconnect even if an interrupted refresh just started its backoff", async () => {
+    const { state, calls, refresh } = setup();
+    state.fetch = async () => {
+      throw new Error("Transport closed (code 1005)");
+    };
+    await expect(refresh(local)).rejects.toThrow("Transport closed");
+    state.fetch = async () => {};
+    state.connectionEpoch++;
+    state.updatedAt = state.now;
+    await refresh(local);
+    await refresh(local);
+    expect(calls.map((call) => call.force)).toEqual([false, false]);
+  });
+
+  it("rechecks the new connection if the old request is still settling", async () => {
+    const { state, calls, refresh } = setup();
+    let fail!: (reason: Error) => void;
+    state.fetch = () =>
+      new Promise<void>((_, reject) => {
+        fail = reject;
+      });
+    const old = refresh(local, { force: true });
+    state.connectionEpoch++;
+    state.fetch = async () => {};
+    const retry = refresh(local);
+    const duplicate = refresh(local);
+    fail(new Error("Transport closed"));
+    await expect(old).rejects.toThrow("Transport closed");
+    await Promise.all([retry, duplicate]);
+    expect(calls.map((call) => call.force)).toEqual([true, false]);
   });
 
   it("isolates hosts and accounts, and verifies the account when switching chats", async () => {

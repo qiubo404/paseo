@@ -59,6 +59,8 @@ interface TargetScope {
 
 export interface AgentUsageLookup {
   hasAgent(id: string): boolean;
+  /** A closed chat may exist only in storage until the user resumes it. */
+  hasStoredAgent?(id: string): Promise<boolean>;
   usageSession(id: string): AgentUsageSession | null;
   /** Enabled providers configured with usage-locator env vars for scoped host discovery. */
   providerEnvironments?(): ProviderUsageEnvironment[];
@@ -499,8 +501,12 @@ export class UsageSourceRegistry {
       );
     }
     if (options.agentId !== undefined) {
-      if (!this.agents.hasAgent(options.agentId))
+      if (
+        !this.agents.hasAgent(options.agentId) &&
+        !(await this.agents.hasStoredAgent?.(options.agentId))
+      ) {
         throw new Error(`Unknown agent: ${options.agentId}`);
+      }
       return this.listAgentReports(options.agentId, options);
     }
     return this.listHostReports(options, checkProvider);

@@ -523,6 +523,23 @@ test("failed fallbacks preserve the final problem", async () => {
   });
 });
 
+test("a stored chat after restart has no live account, while a missing agent still fails", async () => {
+  const registry = new UsageSourceRegistry(Date.now, 300_000, undefined, {
+    hasAgent: () => false,
+    hasStoredAgent: async (id) => id === "history",
+    usageSession: () => null,
+  });
+  registry.register(
+    source({
+      discover: async () => [{ key: "host-login", input: {} }],
+      fetch: async () => ({ status: "available", windows: [] }),
+    }),
+  );
+  expect(await registry.listReports()).toHaveLength(1);
+  expect(await registry.listReports({ agentId: "history", forceRefresh: true })).toEqual([]);
+  await expect(registry.listReports({ agentId: "missing" })).rejects.toThrow("Unknown agent");
+});
+
 test("session discovery rechecks logins, reuses cached usage, and includes live agent reports globally", async () => {
   const sessions = new Map([
     ["one", { provider: "claude", env: { HOME: "/one" }, sessionKey: "launch-1" }],

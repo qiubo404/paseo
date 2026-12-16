@@ -23,6 +23,7 @@ import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspac
 import { useUsageInSidebar } from "./in-sidebar";
 import {
   createUsageRefreshScheduler,
+  resolveSidebarUsageTarget,
   usageRefreshTargetKey,
   type UsageRefreshTarget,
 } from "./refresh-scheduler";
@@ -33,6 +34,7 @@ import {
   useHostRuntimeConnectionStatuses,
   useHostsOnFirstConnection,
   useHostRuntimeIsConnected,
+  useHostRuntimeSnapshot,
   useHosts,
 } from "@/runtime/host-runtime";
 import { useSessionStore, type SessionState } from "@/stores/session-store";
@@ -87,6 +89,14 @@ function useAgentUsageScopeKey(serverId: string, agentId: string | undefined) {
     agentId === undefined
       ? undefined
       : state.sessions[serverId]?.agents.get(agentId)?.usageScopeKey,
+  );
+}
+
+function useClosedUsageAgent(serverId?: string, agentId?: string) {
+  return useSessionStore((state) =>
+    Boolean(
+      serverId && agentId && state.sessions[serverId]?.agents.get(agentId)?.status === "closed",
+    ),
   );
 }
 
@@ -426,18 +436,28 @@ function resolveSidebarUsageSettled(input: {
   return input.hasFetched && !input.configLoading;
 }
 
-/** Mounted once by the sidebar root; its consumers share both the query and the timer. */
-export function useSidebarUsageQuery(fallbackServerId: string | null) {
-  const queryClient = useQueryClient();
+function useSidebarUsageTarget(fallbackServerId: string | null) {
   const { focused, hasWorkspace } = useFocusedUsageTarget();
   const [lastChat, setLastChat] = useState<UsageRefreshTarget | null>(null);
   useEffect(() => {
     if (focused?.agentId) setLastChat(focused);
   }, [focused]);
+  const selected = focused ?? lastChat;
+  const closed = useClosedUsageAgent(selected?.serverId, selected?.agentId);
   const target = useMemo(
-    () => focused ?? lastChat ?? (fallbackServerId ? { serverId: fallbackServerId } : null),
-    [focused, lastChat, fallbackServerId],
+    () => resolveSidebarUsageTarget(selected, closed, fallbackServerId),
+    [selected, closed, fallbackServerId],
   );
+  const refreshable = Boolean(focused || (!lastChat && !hasWorkspace));
+  const connectionEpoch = useHostRuntimeSnapshot(target?.serverId ?? "")?.connectionEpoch ?? 0;
+  return { focused, lastChat, target, refreshable, connectionEpoch };
+}
+
+/** Mounted once by the sidebar root; its consumers share both the query and the timer. */
+export function useSidebarUsageQuery(fallbackServerId: string | null) {
+  const queryClient = useQueryClient();
+  const { focused, lastChat, target, refreshable, connectionEpoch } =
+    useSidebarUsageTarget(fallbackServerId);
   const panelActive = useRetainedPanelActive();
   const active = useAppActivelyVisible() && panelActive;
   const { inSidebar } = useUsageInSidebar();
@@ -456,25 +476,19 @@ export function useSidebarUsageQuery(fallbackServerId: string | null) {
     gcTime: 0,
     retry: false,
   });
-  const current = useRef({ key, active, inSidebar, canReport, focused, lastChat, hasWorkspace });
-  current.current = { key, active, inSidebar, canReport, focused, lastChat, hasWorkspace };
+  const enabled = active && inSidebar && canReport && refreshable;
+  const current = useRef({ key, enabled, connectionEpoch });
+  current.current = { key, enabled, connectionEpoch };
   const requestedKey = useRef<string | null>(null);
   const scheduler = useMemo(
     () =>
       createUsageRefreshScheduler({
         now: Date.now,
+        connectionEpoch: () => current.current.connectionEpoch,
         readIdleMs: () =>
           getIsElectron() ? readDesktopSystemIdleTimeMs(invokeDesktopCommand) : Promise.resolve(0),
-        canRefresh: (scope) => {
-          const state = current.current;
-          return Boolean(
-            state.key === usageRefreshTargetKey(scope) &&
-            state.active &&
-            state.inSidebar &&
-            state.canReport &&
-            (state.focused || (!state.lastChat && !state.hasWorkspace)),
-          );
-        },
+        canRefresh: (scope) =>
+          current.current.enabled && current.current.key === usageRefreshTargetKey(scope),
         updatedAt: (scope) =>
           queryClient.getQueryState(sidebarUsageQueryKey(scope))?.dataUpdatedAt ?? 0,
         fetch: (scope, forceRefresh) => {
@@ -498,7 +512,7 @@ export function useSidebarUsageQuery(fallbackServerId: string | null) {
     [queryClient],
   );
   useEffect(() => {
-    if (!target || !active || !inSidebar || !canReport || (!focused && lastChat)) return;
+    if (!target || !enabled) return;
     const check = () => {
       void scheduler
         .refresh(target, { verifyAccount: requestedKey.current !== key })
@@ -509,7 +523,7 @@ export function useSidebarUsageQuery(fallbackServerId: string | null) {
     if (!focused) return;
     const timer = setInterval(check, 60_000);
     return () => clearInterval(timer);
-  }, [target, key, active, inSidebar, canReport, focused, lastChat, hasWorkspace, scheduler]);
+  }, [target, key, enabled, focused, scheduler, connectionEpoch]);
   const refresh = useCallback(() => {
     if (target && focused) void scheduler.refresh(target, { force: true }).catch(() => undefined);
   }, [target, focused, scheduler]);
@@ -605,7 +619,8 @@ export function useUsageHostReports({ serverId, shouldPoll = false }: UsageHostR
  */
 export function useAgentUsage(serverId: string, agentId: string): AgentUsageView {
   const queryClient = useQueryClient();
-  const canReport = useHostReportsUsage(serverId);
+  const closed = useClosedUsageAgent(serverId, agentId);
+  const canReport = useHostReportsUsage(serverId) && !closed;
   const usageScopeKey = useAgentUsageScopeKey(serverId, agentId);
   const queryKey = agentUsageQueryKey(serverId, agentId, usageScopeKey);
   const query = useFetchQuery({

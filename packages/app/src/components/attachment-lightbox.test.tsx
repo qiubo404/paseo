@@ -251,6 +251,7 @@ beforeEach(() => {
   vi.stubGlobal("window", dom.window);
   vi.stubGlobal("document", dom.window.document);
   vi.stubGlobal("HTMLElement", dom.window.HTMLElement);
+  vi.stubGlobal("Element", dom.window.Element);
   vi.stubGlobal("HTMLTextAreaElement", dom.window.HTMLTextAreaElement);
   vi.stubGlobal("Node", dom.window.Node);
   vi.stubGlobal("navigator", dom.window.navigator);
@@ -361,6 +362,17 @@ describe("AttachmentLightbox", () => {
     });
 
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores Enter when the lightbox is not in review mode", () => {
+    const onClose = vi.fn();
+    render(<AttachmentLightbox source={attachmentSource} onClose={onClose} />);
+
+    act(() => {
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter" }));
+    });
+
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
 
@@ -489,6 +501,84 @@ describe("explicit chat image review", () => {
     render(<ReviewHarness onClose={close} />);
     addNote();
     click(queryByTestId("image-review-done")!);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves Enter to the comment editor while editing and completes composer review once closed", () => {
+    const close = vi.fn();
+    render(<ReviewHarness onClose={close} />);
+    addNote("Check padding");
+
+    act(() => {
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter" }));
+    });
+    expect(queryByTestId("image-review-comment")).not.toBeNull();
+    expect(close).not.toHaveBeenCalled();
+
+    click(queryByTestId("image-review-save")!);
+    expect(queryByTestId("image-review-comment")).toBeNull();
+    expect(queryByTestId("image-review-pin-1")).not.toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", repeat: true }));
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", shiftKey: true }));
+    });
+    expect(close).not.toHaveBeenCalled();
+
+    act(() => {
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter" }));
+    });
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves explicit reviews on Enter only when enabled and not confirming", async () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    const close = vi.fn();
+    render(<ReviewHarness onSave={save} onClose={close} />);
+
+    act(() => {
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter" }));
+    });
+    expect(save).not.toHaveBeenCalled();
+
+    addNote("Fix alignment");
+    click(queryByTestId("image-review-save")!);
+    expect(save).not.toHaveBeenCalled();
+
+    click(queryByTestId("attachment-lightbox-backdrop")!);
+    expect(document.body.textContent).toContain("Unsaved review");
+    act(() => {
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter" }));
+    });
+    expect(save).not.toHaveBeenCalled();
+
+    act(() => {
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    await act(async () => {
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter" }));
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("yields Enter to a button focused via keyboard, but still finishes after a pointer click", () => {
+    const close = vi.fn();
+    const initial = [{ id: "pin-1", x: 0.2, y: 0.3, text: "Existing" }];
+    render(<ReviewHarness initial={initial} onClose={close} />);
+
+    const pin = queryByTestId("image-review-pin-1")!;
+    act(() => {
+      pin.focus();
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter" }));
+    });
+    expect(close).not.toHaveBeenCalled();
+
+    act(() => {
+      window.dispatchEvent(new window.Event("pointerdown"));
+      pin.focus();
+      window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter" }));
+    });
     expect(close).toHaveBeenCalledTimes(1);
   });
 });
