@@ -1,6 +1,11 @@
 import { z } from "zod";
 import type { AppUpdateCheckResult } from "./app-update-service.js";
 
+const RELEASE_API_URL = "https://api.github.com/repos/getpaseo/paseo/releases/latest";
+const RELEASE_PAGE_URL = "https://github.com/getpaseo/paseo/releases/latest";
+const USER_AGENT = "Paseo-Review";
+const REQUEST_TIMEOUT_MS = 10_000;
+
 const releaseSchema = z.object({
   tag_name: z.string().regex(/^v?\d+\.\d+\.\d+$/),
   draft: z.literal(false),
@@ -10,12 +15,56 @@ const releaseSchema = z.object({
 });
 const CHECK_INTERVAL_MS = 30 * 60 * 1000;
 
-async function readOfficialRelease(): Promise<unknown> {
-  const response = await fetch("https://api.github.com/repos/getpaseo/paseo/releases/latest", {
-    headers: { Accept: "application/vnd.github+json", "User-Agent": "Paseo-Review" },
-    signal: AbortSignal.timeout(10_000),
+function isThrottled(response: Response): boolean {
+  return (
+    response.status === 429 ||
+    (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0")
+  );
+}
+
+// Read the latest release tag from the public redirect when the GitHub API is rate-limited.
+async function readReleaseTagFromRedirect(): Promise<unknown> {
+  const response = await fetch(RELEASE_PAGE_URL, {
+    method: "HEAD",
+    redirect: "manual",
+    headers: { "User-Agent": USER_AGENT },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  if (!response.ok) throw new Error(`Release check failed (HTTP ${response.status})`);
+  const location = response.headers.get("location");
+  if (response.status !== 302 || !location) {
+    throw new Error(`Release redirect check failed (HTTP ${response.status})`);
+  }
+  const target = new URL(location, RELEASE_PAGE_URL);
+  const prefix = new URL("tag/", RELEASE_PAGE_URL);
+  if (target.origin !== prefix.origin || !target.pathname.startsWith(prefix.pathname)) {
+    throw new Error("Release redirect did not point to a valid release tag");
+  }
+  const tag = decodeURIComponent(target.pathname.slice(prefix.pathname.length));
+  if (!tag || tag.includes("/")) {
+    throw new Error("Release redirect returned an invalid release tag");
+  }
+  return {
+    tag_name: tag,
+    draft: false,
+    prerelease: false,
+    body: null,
+    published_at: null,
+  };
+}
+
+async function readOfficialRelease(): Promise<unknown> {
+  const response = await fetch(RELEASE_API_URL, {
+    headers: { Accept: "application/vnd.github+json", "User-Agent": USER_AGENT },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (isThrottled(response)) {
+    await response.body?.cancel();
+    return readReleaseTagFromRedirect();
+  }
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`Release check failed (HTTP ${response.status})`);
+  }
   return response.json();
 }
 

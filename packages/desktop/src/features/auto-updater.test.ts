@@ -643,4 +643,66 @@ describe("review release notifications", () => {
       });
     }
   });
+
+  it("falls back to the GitHub latest release redirect when the API is rate-limited", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response("rate limit exceeded", {
+          status: 403,
+          headers: { "x-ratelimit-remaining": "0" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { location: "https://github.com/getpaseo/paseo/releases/tag/v0.21.7" },
+        }),
+      );
+    try {
+      const check = createReviewUpdateChecker();
+      const result = await check("0.21.6-review.1");
+      expect(result).toMatchObject({
+        notificationOnly: true,
+        hasUpdate: true,
+        readyToInstall: false,
+        latestVersion: "0.21.7",
+        body: null,
+        date: null,
+        errorMessage: null,
+      });
+      expect(fetchSpy).toHaveBeenNthCalledWith(
+        2,
+        "https://github.com/getpaseo/paseo/releases/latest",
+        expect.objectContaining({ method: "HEAD", redirect: "manual" }),
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("rejects unexpected redirect targets and does not leak API response text on errors", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("secret body text", { status: 429 }))
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { location: "https://evil.example/getpaseo/paseo/releases/tag/v9.9.9" },
+        }),
+      );
+    try {
+      const check = createReviewUpdateChecker();
+      const result = await check("0.21.6-review.1");
+      expect(result).toMatchObject({
+        notificationOnly: true,
+        hasUpdate: false,
+        readyToInstall: false,
+        errorMessage: "Release redirect did not point to a valid release tag",
+      });
+      expect(result.errorMessage).not.toContain("secret body text");
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });
