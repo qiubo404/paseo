@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import pino from "pino";
 import { expect, onTestFinished, test, vi } from "vitest";
 import type { AgentManager } from "./agent/agent-manager.js";
 import type { ProviderSnapshotManager } from "./agent/provider-snapshot-manager.js";
+import { createTestProjectConfigStore } from "../test-utils/project-config-store.js";
+import { createTempDirSync, removeTempDirSync } from "../test-utils/temp-dir.js";
 import { WorkspaceAutoName } from "./workspace-auto-name.js";
 import { createPersistedWorkspaceRecord, type WorkspaceRegistry } from "./workspace-registry.js";
 import type { WorkspaceGitService } from "./workspace-git-service.js";
@@ -47,6 +48,7 @@ test("auto-name preserves workspace archival that lands during its metadata writ
     agentManager: {} as AgentManager,
     workspaceRegistry,
     workspaceGitService: {} as WorkspaceGitService,
+    projectConfigStore: createTestProjectConfigStore(),
     providerSnapshotManager: {} as ProviderSnapshotManager,
     readDaemonConfig: () => ({}),
     gitMutation: { notifyGitMutation: async () => {} },
@@ -74,8 +76,8 @@ test("auto-name preserves workspace archival that lands during its metadata writ
 });
 
 test("worktree auto-name with preserveTitle renames branch without overwriting workspace title", async () => {
-  const repoDir = realpathSync(mkdtempSync(path.join(tmpdir(), "workspace-auto-name-preserve-")));
-  onTestFinished(() => rmSync(repoDir, { recursive: true, force: true }));
+  const repoDir = createTempDirSync("workspace-auto-name-preserve-");
+  onTestFinished(() => removeTempDirSync(repoDir));
   execFileSync("git", ["init", repoDir], { stdio: "pipe" });
   execFileSync("git", ["config", "user.email", "test@getpaseo.local"], {
     cwd: repoDir,

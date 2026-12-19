@@ -7,6 +7,7 @@ export function resolveWorkspaceDefaultsIssue(input: {
   hostLoading?: boolean;
   serverId: string;
   sourceDirectory: string | null;
+  allowNoProject?: boolean;
   isolationSupported: boolean;
   needsAgent: boolean;
   isLoading: boolean;
@@ -33,7 +34,7 @@ export function resolveWorkspaceDefaultsIssue(input: {
   if (!input.hostKnown) return { key: "hostUnavailable", value: input.serverId };
   if (input.hostLoading) return { key: "loading" };
   if (!input.connected) return { key: "hostUnavailable", value: input.serverId };
-  if (!input.sourceDirectory) return { key: "projectUnavailable" };
+  if (!input.allowNoProject && !input.sourceDirectory) return { key: "projectUnavailable" };
   if (!input.isolationSupported) return { key: "isolationUnavailable" };
   if (!input.needsAgent) return null;
   if (input.preferencesLoading) return { key: "loading" };

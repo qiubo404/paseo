@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { createAssistantImageAcquisitionCache } from "@/assistant-image/acquisition-cache";
 import {
@@ -62,53 +62,72 @@ export function acquireUploadedImage({
 }
 
 /**
- * Loads a daemon-stored uploaded image through `client.readFile` (binary chunked stream),
- * persists it into the local attachment store, and retains it in a bounded LRU cache so
+ * Loads daemon-stored uploaded images through `client.readFile` (binary chunked stream),
+ * persists them into the local attachment store, and retains them in a bounded LRU cache so
  * timeline reloads and cross-device views render thumbnails and lightbox previews cleanly.
+ * Each entry is null until that image has loaded.
  */
-export function useDaemonUploadedImage(input: {
-  image: DaemonUploadedImageAttachment;
+export function useDaemonUploadedImages(input: {
+  images: readonly DaemonUploadedImageAttachment[];
   client?: Pick<DaemonClient, "readFile"> | null;
   serverId?: string;
-}): AttachmentMetadata | null {
-  const { image, client, serverId } = input;
-  const { id, fileName, mimeType, path, size } = image;
-  const cacheKey = buildCacheKey(serverId, image);
-  const [resolved, setResolved] = useState<{ key: string; metadata: AttachmentMetadata } | null>(
-    null,
-  );
+}): (AttachmentMetadata | null)[] {
+  const { images, client, serverId } = input;
+  const cacheKeys = images.map((image) => buildCacheKey(serverId, image));
+  const cacheKeySignature = cacheKeys.join("\u0001");
+  const imagesRef = useRef(images);
+  imagesRef.current = images;
+  const [resolved, setResolved] = useState<Record<string, AttachmentMetadata>>({});
 
   useEffect(() => {
     if (!client) {
       return;
     }
-    const retained = acquireUploadedImage({
-      image: { storageType: "daemon-upload", id, fileName, mimeType, path, size },
-      client,
-      serverId,
-    });
-    if (!retained) return;
+
     let cancelled = false;
-    void retained.promise
-      .then((metadata) => {
-        if (!cancelled) {
-          setResolved({ key: cacheKey, metadata });
-        }
-        return undefined;
-      })
-      .catch((error) => {
-        console.warn("[attachments] Failed to load uploaded user message image", {
-          id,
-          path,
-          error,
+    const releases: (() => void)[] = [];
+    for (const image of imagesRef.current) {
+      const cacheKey = buildCacheKey(serverId, image);
+      const retained = acquireUploadedImage({ image, client, serverId });
+      if (!retained) {
+        continue;
+      }
+      releases.push(retained.release);
+
+      void retained.promise
+        .then((metadata) => {
+          if (!cancelled) {
+            setResolved((current) => ({ ...current, [cacheKey]: metadata }));
+          }
+          return undefined;
+        })
+        .catch((error) => {
+          console.warn("[attachments] Failed to load uploaded user message image", {
+            id: image.id,
+            path: image.path,
+            error,
+          });
         });
-      });
+    }
 
     return () => {
       cancelled = true;
-      retained.release();
+      for (const release of releases) {
+        release();
+      }
     };
-  }, [cacheKey, client, id, fileName, mimeType, path, size, serverId]);
+  }, [cacheKeySignature, client, serverId]);
 
-  return resolved?.key === cacheKey ? resolved.metadata : null;
+  return cacheKeys.map((cacheKey) => resolved[cacheKey] ?? null);
+}
+
+export function useDaemonUploadedImage(input: {
+  image: DaemonUploadedImageAttachment;
+  client?: Pick<DaemonClient, "readFile"> | null;
+  serverId?: string;
+}): AttachmentMetadata | null {
+  const images = useMemo(() => [input.image], [input.image]);
+  return (
+    useDaemonUploadedImages({ images, client: input.client, serverId: input.serverId })[0] ?? null
+  );
 }

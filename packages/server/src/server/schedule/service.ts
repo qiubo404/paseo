@@ -698,7 +698,7 @@ export class ScheduleService {
 
   async tick(): Promise<void> {
     const now = this.now();
-    const schedules = await this.store.list();
+    const schedules = await this.store.listActive();
     for (const schedule of schedules) {
       if (schedule.status !== "active" || !schedule.nextRunAt) {
         continue;
@@ -1137,7 +1137,7 @@ export class ScheduleService {
         thinking: config.thinkingOptionId,
         unattended: true,
         promptFailure: "return-error",
-        notifyOnFinish: false,
+        subscribe: false,
       });
       const agent = created.snapshot;
       agentId = agent.id;

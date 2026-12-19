@@ -45,6 +45,7 @@ export default function NewWorkspaceRoute() {
     draftId?: string;
     prompt?: string;
     local?: string;
+    noProject?: string;
   }>();
   const { t } = useTranslation();
   const localDaemon = useLocalDaemonServerIdState();
@@ -58,7 +59,15 @@ export default function NewWorkspaceRoute() {
   const projectId = routeString(params.projectId) ?? prefillProject.projectId;
   const draftId = routeString(params.draftId);
   const prompt = routeString(params.prompt);
-  const screenKey = JSON.stringify([serverId, sourceDirectory, displayName, projectId, draftId]);
+  const noProject = params.noProject === "1";
+  const screenKey = JSON.stringify([
+    serverId,
+    sourceDirectory,
+    displayName,
+    projectId,
+    draftId,
+    noProject,
+  ]);
 
   // The shell remounts this route when the viewport crosses the compact breakpoint;
   // the draft's editing session (fullscreen, retained caret) lives above the shell.
@@ -104,6 +113,7 @@ export default function NewWorkspaceRoute() {
             displayName={displayName}
             projectId={projectId}
             draftId={draftId}
+            noProject={noProject}
             preferRouteHost={localPrefill}
             initialLaunchTarget={prompt !== undefined ? CHAT_LAUNCH_TARGET : undefined}
           />
