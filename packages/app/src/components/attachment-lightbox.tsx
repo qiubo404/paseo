@@ -1,7 +1,6 @@
 import { useOverlayRegistration, type KeyboardInputEvent } from "@/keyboard";
 import { useImageReviewSubmission, type ImageReviewSaveState } from "./image-review-submission";
 import { ReviewToolbar } from "./review-toolbar";
-import { ImageReviewActions } from "./image-review-actions";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useImageReview } from "./image-review";
 import type { ImageReviewBinding } from "@/attachments/image-review";
@@ -354,14 +353,16 @@ export function AttachmentLightbox({
     modalLayer,
   });
   const inReview = Boolean(review || navigation);
-  const actionsWidth = useMemo(() => {
-    if (compact) return 0;
-    if (navigation) return REVIEW_ACTIONS_WIDTH;
-    return review?.onSave ? 160 : REVIEW_ACTIONS_WIDTH;
-  }, [compact, review?.onSave, navigation]);
-  const [previousFrame] = useState(() => navigation?.layout.frame);
-  const fitted = useMemo(() => {
-    if (!inReview || !imageSize || !availableSize) return previousFrame;
+  const explicitSave = review ? Boolean(review.onSave) : Boolean(navigation);
+  const actionsWidth = compact ? 0 : REVIEW_ACTIONS_WIDTH;
+  const [previousFrame, setPreviousFrame] = useState<ViewportSize | undefined>(
+    () => navigation?.layout.frame,
+  );
+  useEffect(() => {
+    if (!open) setPreviousFrame(undefined);
+  }, [open]);
+  const computedFit = useMemo(() => {
+    if (!inReview || !imageSize || !availableSize) return undefined;
     return fitContentSize(
       imageSize,
       {
@@ -370,10 +371,17 @@ export function AttachmentLightbox({
       },
       REVIEW_VIEWPORT.fit,
     );
-  }, [availableSize, imageSize, inReview, actionsWidth, compact, previousFrame]);
+  }, [availableSize, imageSize, inReview, actionsWidth, compact]);
+  const fitted = computedFit ?? previousFrame;
   useEffect(() => {
-    if (navigation && fitted) navigation.layout.frame = fitted;
-  }, [navigation, fitted]);
+    if (!computedFit) return;
+    setPreviousFrame((current) =>
+      current && current.width === computedFit.width && current.height === computedFit.height
+        ? current
+        : computedFit,
+    );
+    if (navigation) navigation.layout.frame = computedFit;
+  }, [navigation, computedFit]);
   const frameStyle = useMemo(() => {
     if (!inReview) return styles.root;
     if (!fitted) return styles.reviewFrame;
@@ -433,18 +441,17 @@ export function AttachmentLightbox({
   const imageFrame = (
     <View pointerEvents="box-none" style={frameStyle}>
       {imageContent}
-      {navigation ? (
+      {inReview ? (
         <ReviewToolbar
           navigation={navigation}
+          explicitSave={explicitSave}
           go={go}
           submission={submission}
           onDiscard={onClose}
           ready={Boolean(review) && !failed}
           compact={compact}
         />
-      ) : (
-        <LightboxReviewActions review={review} submission={submission} onClose={onClose} />
-      )}
+      ) : null}
     </View>
   );
   const viewer = (
@@ -547,40 +554,6 @@ function LightboxContentArea({
   );
 }
 
-function LightboxReviewActions({
-  review,
-  submission,
-  onClose,
-}: {
-  review: ImageReviewBinding | undefined;
-  submission: ReturnType<typeof useImageReviewSubmission>;
-  onClose(): void;
-}) {
-  const compact = useIsCompactFormFactor();
-  const width = review?.onSave ? 160 : REVIEW_ACTIONS_WIDTH;
-  const layoutStyle = useMemo(
-    () => [
-      styles.reviewActions,
-      { width: compact ? ("100%" as const) : width, top: compact ? -128 : 0 },
-    ],
-    [compact, width],
-  );
-  if (!review) return null;
-  return (
-    <View style={layoutStyle}>
-      <ImageReviewActions
-        explicitSave={Boolean(review.onSave)}
-        state={submission.state}
-        dirty={submission.dirty}
-        onSave={submission.save}
-        onClose={submission.close}
-        onDiscard={onClose}
-        onContinue={submission.keepEditing}
-      />
-    </View>
-  );
-}
-
 function LightboxNotice({ notice }: { notice: AttachmentLightboxProps["notice"] }) {
   const { t } = useTranslation();
   if (!notice) return null;
@@ -635,13 +608,6 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     // Equal gutters keep the image itself centered, with controls in the right gutter.
     paddingHorizontal: REVIEW_ACTIONS_WIDTH,
-  },
-  reviewActions: {
-    position: "absolute",
-    top: 0,
-    right: 0,
-    width: REVIEW_ACTIONS_WIDTH,
-    padding: theme.spacing[3],
   },
   notice: {
     position: "absolute",

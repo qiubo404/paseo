@@ -409,21 +409,29 @@ test("image review saves, restores, edits and sends comments with the original i
     await openImageLightbox(page);
     const image = page.getByTestId("attachment-lightbox-image");
     const done = page.getByTestId("image-review-done");
+    const toolbar = page.getByTestId("image-review-toolbar");
     await expect
       .poll(async () => {
         const picture = await image.boundingBox();
-        const button = await done.boundingBox();
-        return picture && button ? button.x - picture.x - picture.width : Infinity;
+        const dock = await toolbar.boundingBox();
+        return picture && dock ? dock.x - picture.x - picture.width : Infinity;
       })
       .toBeLessThanOrEqual(24);
     await expect(page.getByTestId("image-review-controls")).toHaveCount(0);
     await expect(page.getByTestId("image-review-comment")).toHaveCount(0);
     const imageBounds = await image.boundingBox();
+    const toolbarBounds = await toolbar.boundingBox();
     const doneBounds = await done.boundingBox();
-    if (!imageBounds || !doneBounds) throw new Error("Missing image review controls geometry");
+    if (!imageBounds || !toolbarBounds || !doneBounds)
+      throw new Error("Missing image review controls geometry");
+    expect(toolbarBounds.x).toBeGreaterThan(imageBounds.x + imageBounds.width);
+    expect(toolbarBounds.x - imageBounds.x - imageBounds.width).toBeGreaterThanOrEqual(12);
+    expect(
+      Math.abs(
+        toolbarBounds.y + toolbarBounds.height / 2 - (imageBounds.y + imageBounds.height / 2),
+      ),
+    ).toBeLessThan(2);
     expect(doneBounds.x).toBeGreaterThan(imageBounds.x + imageBounds.width);
-    expect(doneBounds.x - imageBounds.x - imageBounds.width).toBeGreaterThanOrEqual(12);
-    expect(doneBounds.y).toBeLessThan(imageBounds.y + 64);
     expect(imageBounds.x + imageBounds.width / 2).toBeCloseTo(1280 / 2, 0);
     expect(imageBounds.y + imageBounds.height / 2).toBeCloseTo(1000 / 2, 0);
     expect(imageBounds.height).toBeGreaterThan(900);
@@ -510,10 +518,12 @@ test("image review saves, restores, edits and sends comments with the original i
     await expect
       .poll(async () => {
         const picture = await image.boundingBox();
-        const button = await done.boundingBox();
-        return picture && button ? Math.abs(button.x - picture.x - picture.width - 20) : Infinity;
+        const dock = await toolbar.boundingBox();
+        return picture && dock
+          ? Math.abs(dock.y + dock.height / 2 - (picture.y + picture.height / 2))
+          : Infinity;
       })
-      .toBeLessThan(1);
+      .toBeLessThan(2);
     const resizedImage = await image.boundingBox();
     const resizedPin = await page.getByTestId("image-review-pin-1").boundingBox();
     if (!resizedImage || !resizedPin) throw new Error("Missing resized review geometry");
@@ -561,14 +571,20 @@ test("image review saves, restores, edits and sends comments with the original i
     await expect
       .poll(async () => {
         const picture = await image.boundingBox();
-        const button = await done.boundingBox();
-        return picture && button ? Math.abs(button.y - picture.y - 4) : Infinity;
+        const dock = await toolbar.boundingBox();
+        return picture && dock
+          ? Math.abs(dock.y + dock.height / 2 - (picture.y + picture.height / 2))
+          : Infinity;
       })
-      .toBeLessThan(1);
+      .toBeLessThan(2);
     const landscapeBounds = await image.boundingBox();
-    const landscapeDone = await done.boundingBox();
-    if (!landscapeBounds || !landscapeDone) throw new Error("Missing landscape preview geometry");
-    expect(landscapeDone.x - landscapeBounds.x - landscapeBounds.width).toBeCloseTo(20, 1);
+    const landscapeToolbar = await toolbar.boundingBox();
+    if (!landscapeBounds || !landscapeToolbar)
+      throw new Error("Missing landscape preview geometry");
+    expect(landscapeToolbar.x - landscapeBounds.x - landscapeBounds.width).toBeGreaterThanOrEqual(
+      12,
+    );
+    expect(landscapeToolbar.x - landscapeBounds.x - landscapeBounds.width).toBeLessThanOrEqual(24);
     expect(landscapeBounds.x + landscapeBounds.width / 2).toBeCloseTo(1000 / 2, 0);
     expect(landscapeBounds.y + landscapeBounds.height / 2).toBeCloseTo(800 / 2, 0);
     expect(landscapeBounds.y).toBeGreaterThan(200);

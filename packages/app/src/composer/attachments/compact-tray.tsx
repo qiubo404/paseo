@@ -1,6 +1,7 @@
-import { useMemo, type ReactElement } from "react";
-import { View } from "react-native";
+import { useCallback, useMemo, type ReactElement } from "react";
+import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
+import { StyleSheet } from "react-native-unistyles";
 import type { TFunction } from "i18next";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
 import type { AttachmentMetadata, ComposerAttachment } from "@/attachments/types";
@@ -13,11 +14,15 @@ import {
   type AttachmentPillContent,
 } from "@/attachments/attachment-pill-content";
 import { useDaemonUploadedImages } from "@/attachments/use-daemon-uploaded-image";
+import {
+  AttachmentPill,
+  AttachmentThumbnail,
+  AttachmentThumbnailPlaceholder,
+} from "@/components/attachment-pill";
 import { CompactAttachments, type AttachmentEntry } from "@/components/compact-attachments";
 import {
   contentEntry,
   fileKind,
-  imageEntry,
   type AttachmentEntryActions,
 } from "@/components/compact-attachments/entries";
 import { composerWorkspaceAttachment } from "@/composer/attachments/workspace";
@@ -54,18 +59,95 @@ interface ComposerCompactAttachmentsProps {
   labels: ComposerAttachmentLabels;
 }
 
-/** The composer's draft attachments on a phone: see `CompactAttachments`. */
+interface ComposerImageThumbnailItem {
+  key: string;
+  index: number;
+  metadata: AttachmentMetadata | null;
+  attachment: ComposerAttachment;
+  badge?: number;
+}
+
+/**
+ * The composer's draft attachments: images render as square thumbnails without filenames, while
+ * non-image attachments stay on `CompactAttachments`.
+ */
 export function ComposerCompactAttachments(props: ComposerCompactAttachmentsProps) {
-  const entries = useComposerAttachmentEntries(props);
+  const { images, entries } = useComposerAttachmentItems(props);
   return (
-    <View testID="composer-attachment-tray">
-      <CompactAttachments
-        entries={entries}
-        disabled={props.isComposerLocked}
-        listPlacement="top-start"
-        onOpenImage={props.onOpenImage}
-      />
+    <View style={styles.tray} testID="composer-attachment-tray">
+      {images.length > 0 ? (
+        <View style={styles.imageRow}>
+          {images.map((item) => (
+            <ComposerImageThumbnailPill
+              key={item.key}
+              item={item}
+              disabled={props.isComposerLocked}
+              onOpen={props.onOpen}
+              onOpenImage={props.onOpenImage}
+              onRemove={props.onRemove}
+              openLabel={props.labels.openImage}
+              removeLabel={props.labels.removeImage}
+            />
+          ))}
+        </View>
+      ) : null}
+      {entries.length > 0 ? (
+        <CompactAttachments
+          entries={entries}
+          disabled={props.isComposerLocked}
+          listPlacement="top-start"
+          onOpenImage={props.onOpenImage}
+        />
+      ) : null}
     </View>
+  );
+}
+
+function ComposerImageThumbnailPill({
+  item,
+  disabled,
+  onOpen,
+  onOpenImage,
+  onRemove,
+  openLabel,
+  removeLabel,
+}: {
+  item: ComposerImageThumbnailItem;
+  disabled: boolean;
+  onOpen: (attachment: ComposerAttachment) => void;
+  onOpenImage?: (metadata: AttachmentMetadata) => void;
+  onRemove: (index: number) => void;
+  openLabel: string;
+  removeLabel: string;
+}) {
+  const { attachment, index, metadata, badge } = item;
+  const handleOpen = useCallback(() => {
+    if (!metadata) return;
+    if (onOpenImage) {
+      onOpenImage(metadata);
+      return;
+    }
+    onOpen(attachment.kind === "image" ? attachment : { kind: "image", metadata });
+  }, [attachment, metadata, onOpen, onOpenImage]);
+  const handleRemove = useCallback(() => onRemove(index), [index, onRemove]);
+
+  return (
+    <AttachmentPill
+      testID="composer-image-attachment-pill"
+      onOpen={handleOpen}
+      onRemove={handleRemove}
+      openAccessibilityLabel={openLabel}
+      removeAccessibilityLabel={removeLabel}
+      disabled={disabled}
+      openDisabled={metadata === null}
+    >
+      {metadata ? <AttachmentThumbnail metadata={metadata} /> : <AttachmentThumbnailPlaceholder />}
+      {badge ? (
+        <Text testID="image-review-count" style={styles.imageReviewCount}>
+          {badge}
+        </Text>
+      ) : null}
+    </AttachmentPill>
   );
 }
 
@@ -78,7 +160,7 @@ function restoredUploadedImage(attachment: ComposerAttachment): UploadedImageWir
   return wire.type === "uploaded_file" && wire.role === "image" ? wire : null;
 }
 
-function useComposerAttachmentEntries({
+function useComposerAttachmentItems({
   serverId,
   attachments,
   pendingFiles,
@@ -86,7 +168,10 @@ function useComposerAttachmentEntries({
   onOpen,
   onRemove,
   labels,
-}: ComposerCompactAttachmentsProps): AttachmentEntry[] {
+}: ComposerCompactAttachmentsProps): {
+  images: ComposerImageThumbnailItem[];
+  entries: AttachmentEntry[];
+} {
   const { t } = useTranslation();
   const plugins = useInstalledPlugins();
   const client = useHostRuntimeClient(serverId);
@@ -112,20 +197,44 @@ function useComposerAttachmentEntries({
     const downloaded = new Map(
       restoredUploads.map((upload, i) => [upload.id, restoredMetadata[i]]),
     );
-    const drafts = attachments.map((attachment, index) => {
+    const images: ComposerImageThumbnailItem[] = [];
+    const entries: AttachmentEntry[] = [];
+
+    attachments.forEach((attachment, index) => {
+      if (attachment.kind === "image") {
+        images.push({
+          key: `image:${attachment.metadata.id}`,
+          index,
+          metadata: attachment.metadata,
+          attachment,
+          badge: attachment.comments?.length || undefined,
+        });
+        return;
+      }
       const upload = restoredUploadedImage(attachment);
-      return describeComposerAttachment({
-        serverId,
-        attachment,
-        downloadedImage: upload ? (downloaded.get(upload.id) ?? null) : null,
-        plugins,
-        labels,
-        t,
-        index,
-        open: () => onOpen(attachment),
-        remove: () => onRemove(index),
-      });
+      if (upload) {
+        images.push({
+          key: `restored:${upload.id}`,
+          index,
+          metadata: downloaded.get(upload.id) ?? null,
+          attachment,
+        });
+        return;
+      }
+      entries.push(
+        describeComposerAttachment({
+          serverId,
+          attachment,
+          plugins,
+          labels,
+          t,
+          index,
+          open: () => onOpen(attachment),
+          remove: () => onRemove(index),
+        }),
+      );
     });
+
     const uploading = pendingFiles.map(
       (file): AttachmentEntry => ({
         key: `pending:${file.id}`,
@@ -140,9 +249,11 @@ function useComposerAttachmentEntries({
         testID: "composer-pending-file-attachment",
       }),
     );
-    // A sent message lists its images before its other attachments, so a draft does too.
-    const isImage = (entry: AttachmentEntry) => entry.kind.type === "image";
-    return [...drafts.filter(isImage), ...drafts.filter((entry) => !isImage(entry)), ...uploading];
+
+    return {
+      images,
+      entries: [...entries, ...uploading],
+    };
   }, [
     attachments,
     labels,
@@ -160,9 +271,7 @@ function useComposerAttachmentEntries({
 
 interface DescribeComposerAttachmentInput {
   serverId: string;
-  attachment: ComposerAttachment;
-  /** The host's copy of a restored image, once downloaded. */
-  downloadedImage: AttachmentMetadata | null;
+  attachment: Exclude<ComposerAttachment, { kind: "image" }>;
   plugins: readonly InstalledPlugin[];
   labels: ComposerAttachmentLabels;
   t: TFunction;
@@ -172,25 +281,9 @@ interface DescribeComposerAttachmentInput {
 }
 
 function describeComposerAttachment(input: DescribeComposerAttachmentInput): AttachmentEntry {
-  const { serverId, attachment, downloadedImage, plugins, labels, t, index, open, remove } = input;
+  const { serverId, attachment, plugins, labels, t, index, open, remove } = input;
   const call = { type: "call", run: open } as const;
 
-  if (attachment.kind === "image") {
-    const { metadata } = attachment;
-    return imageEntry({
-      key: `image:${metadata.id}`,
-      metadata,
-      fileName: metadata.fileName,
-      mimeType: metadata.mimeType,
-      untitled: t("composer.attachments.untitledImage"),
-      open: { type: "image", metadata },
-      openLabel: labels.openImage,
-      onRemove: remove,
-      removeLabel: labels.removeImage,
-      badge: attachment.comments?.length || undefined,
-      testID: "composer-image-attachment-pill",
-    });
-  }
   if (attachment.kind === "file") {
     const content = getFilePillContent(attachment.attachment.fileName, t);
     return contentEntry({
@@ -238,21 +331,6 @@ function describeComposerAttachment(input: DescribeComposerAttachmentInput): Att
   }
   if (attachment.kind === "agent_attachment") {
     const wire = attachment.attachment;
-    if (restoredUploadedImage(attachment)) {
-      const upload = wire as UploadedImageWire;
-      return imageEntry({
-        key: `restored:${upload.id}`,
-        metadata: downloadedImage,
-        fileName: upload.fileName,
-        mimeType: upload.mimeType,
-        untitled: t("composer.attachments.untitledImage"),
-        open: downloadedImage ? { type: "image", metadata: downloadedImage } : null,
-        openLabel: labels.openImage,
-        onRemove: remove,
-        removeLabel: labels.removeImage,
-        testID: "composer-image-attachment-pill",
-      });
-    }
     const content = getAgentAttachmentPillContent(wire, t);
     return contentEntry({
       key: `restored:${wire.type}:${index}`,
@@ -307,3 +385,24 @@ function pluginEntry(input: {
     testID: "composer-plugin-resource-attachment-pill",
   });
 }
+
+const styles = StyleSheet.create((theme) => ({
+  tray: {
+    gap: theme.spacing[2],
+  },
+  imageRow: {
+    flexDirection: "row",
+    gap: theme.spacing[2],
+    flexWrap: "wrap",
+  },
+  imageReviewCount: {
+    position: "absolute",
+    right: 0,
+    bottom: 0,
+    backgroundColor: theme.colors.accent,
+    color: theme.colors.accentForeground,
+    fontSize: theme.fontSize.sm,
+    paddingHorizontal: theme.spacing[1],
+    borderRadius: theme.borderRadius.sm,
+  },
+}));

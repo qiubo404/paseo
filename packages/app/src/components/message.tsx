@@ -309,7 +309,7 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
       : {}),
   },
   attachmentPreviewContainer: {
-    flexDirection: "row",
+    minWidth: 0,
   },
   imagePreviewSpacing: {
     marginBottom: theme.spacing[2],
@@ -427,7 +427,7 @@ export const UserMessage = memo(function UserMessage({
   );
   const resolvedDisableOuterSpacing = useDisableOuterSpacing(disableOuterSpacing);
   const hasText = message.trim().length > 0;
-  const hasAttachments = images.length > 0 || attachments.length > 0;
+  const hasCompactAttachments = attachments.length > 0;
   const [attachmentLineWidth, setAttachmentLineWidth] = useState<number | null>(null);
   const handleColumnLayout = useCallback((event: LayoutChangeEvent) => {
     setAttachmentLineWidth(event.nativeEvent.layout.width);
@@ -526,7 +526,7 @@ export const UserMessage = memo(function UserMessage({
         ) : null}
       </View>
       <ChatImageLightbox target={lightboxTarget} onClose={handleLightboxClose} />
-      {hasAttachments ? (
+      {hasCompactAttachments ? (
         <View
           style={userMessageStylesheet.attachmentLineRuler}
           onLayout={handleColumnLayout}

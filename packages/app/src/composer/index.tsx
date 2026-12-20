@@ -190,7 +190,11 @@ import { useHostFeature } from "@/runtime/host-features";
 import { useWorkspaceAttachmentsForScopes } from "@/attachments/workspace-attachments-store";
 import { droppedItemsToSelectedFiles } from "@/composer/attachments/drop";
 import { ComposerGithubPicker } from "./github-picker";
-import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
+import {
+  AttachmentLightbox,
+  type ImageLightboxSource,
+  type ReviewNavigation,
+} from "@/components/attachment-lightbox";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { useIsDictationReady } from "@/hooks/use-is-dictation-ready";
 import { useForgeSearchQuery } from "@/git/use-forge-search-query";
@@ -2109,14 +2113,26 @@ function ComposerContentImpl({
     [onAttentionInputFocus, reportInputFocus],
   );
 
+  const [composerLightboxLayout, setComposerLightboxLayout] = useState<ReviewNavigation["layout"]>(
+    () => ({}),
+  );
   const handleLightboxClose = useCallback(() => {
     setLightboxMetadata(null);
+    setComposerLightboxLayout({});
     // Let the preview release its focus scope before focusing the composer.
     requestAnimationFrame(() => focusMessageInputWithPlatformStrategy(messageInputRef));
   }, []);
   const lightboxSource = useMemo<ImageLightboxSource | null>(
     () => (lightboxMetadata ? { type: "attachment", metadata: lightboxMetadata } : null),
     [lightboxMetadata],
+  );
+  const draftImages = useMemo(
+    () =>
+      attachments.filter(
+        (attachment): attachment is Extract<ComposerAttachment, { kind: "image" }> =>
+          attachment.kind === "image",
+      ),
+    [attachments],
   );
 
   const updateImageReview = useCallback(
@@ -2132,14 +2148,33 @@ function ComposerContentImpl({
     },
     [lightboxMetadata, setSelectedAttachments],
   );
+  const moveLightboxImage = useCallback(
+    (nextIndex: number) => {
+      const target = draftImages[nextIndex];
+      if (target) setLightboxMetadata(target.metadata);
+    },
+    [draftImages],
+  );
   const imageReview = useMemo<ImageReviewBinding | undefined>(() => {
     if (!isWeb || !lightboxMetadata || isComposerLocked) return undefined;
-    const image = attachments.find(
-      (attachment) => attachment.kind === "image" && attachment.metadata.id === lightboxMetadata.id,
-    );
-    if (!image || image.kind !== "image") return undefined;
+    const image = draftImages.find((attachment) => attachment.metadata.id === lightboxMetadata.id);
+    if (!image) return undefined;
     return { comments: image.comments ?? [], onChange: updateImageReview };
-  }, [attachments, lightboxMetadata, isComposerLocked, updateImageReview]);
+  }, [draftImages, lightboxMetadata, isComposerLocked, updateImageReview]);
+  const composerLightboxNavigation = useMemo<ReviewNavigation | undefined>(() => {
+    if (!isWeb || !lightboxMetadata || isComposerLocked) return undefined;
+    const index = draftImages.findIndex(
+      (attachment) => attachment.metadata.id === lightboxMetadata.id,
+    );
+    if (index < 0) return undefined;
+    return {
+      index,
+      count: draftImages.length,
+      otherEdits: false,
+      layout: composerLightboxLayout,
+      move: moveLightboxImage,
+    };
+  }, [draftImages, isComposerLocked, lightboxMetadata, composerLightboxLayout, moveLightboxImage]);
 
   const handleGithubPickerOpenChange = useCallback(
     (open: boolean) => {
@@ -2401,6 +2436,7 @@ function ComposerContentImpl({
           source={lightboxSource}
           onClose={handleLightboxClose}
           review={imageReview}
+          navigation={composerLightboxNavigation}
         />
         {/* Input area */}
         <View

@@ -17,7 +17,11 @@ import { RetainedChatContent as NativeChatContent } from "@/panels/retained-chat
 import { RetainedChatContent as WebChatContent } from "@/panels/retained-chat-content.web";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import type { ImageReviewBinding, ImageReviewComment } from "@/attachments/image-review";
-import { AttachmentLightbox, type ImageLightboxSource } from "./attachment-lightbox";
+import {
+  AttachmentLightbox,
+  type ImageLightboxSource,
+  type ReviewNavigation,
+} from "./attachment-lightbox";
 
 interface FrameSample {
   image: { x: number; y: number; width: number; height: number } | null;
@@ -370,7 +374,21 @@ it("commits a comment on first Enter and finishes composer image review on secon
         </CoreRegistriesProvider>,
       ),
     );
-    await expect.element(get("done")).toBeVisible();
+    await expect.element(get("toolbar")).toBeVisible();
+    await expect.element(get("done")).toHaveTextContent("Done");
+    await expect.element(get("close")).toHaveTextContent("Close");
+    await vi.waitFor(() => {
+      const image = sampleFrame().image!;
+      const dock = get("toolbar").element().getBoundingClientRect();
+      expect(dock.x - image.x - image.width).toBeGreaterThan(0);
+      expect(dock.x - image.x - image.width).toBeLessThan(30);
+      expect(Math.abs(dock.y + dock.height / 2 - image.y - image.height / 2)).toBeLessThan(2);
+    });
+    const doneRect = get("done").element().getBoundingClientRect();
+    const closeRect = get("close").element().getBoundingClientRect();
+    expect(closeRect.width).toBe(doneRect.width);
+    expect(closeRect.height).toBe(doneRect.height);
+    expect(closeRect.x).toBe(doneRect.x);
     await page.getByTestId("attachment-lightbox-image").click({ position: { x: 40, y: 40 } });
     await get("comment").fill("tighten spacing");
     await userEvent.keyboard("{Enter}");
@@ -442,5 +460,102 @@ it("saves chat image review on Enter after committing a comment, without hijacki
   } finally {
     URL.revokeObjectURL(uri);
     client.clear();
+  }
+});
+
+function MultiImageComposerReviewHarness({
+  uris,
+  onClose,
+}: {
+  uris: readonly string[];
+  onClose(): void;
+}) {
+  const [index, setIndex] = useState(0);
+  const [layout] = useState<ReviewNavigation["layout"]>(() => ({}));
+  const [commentsByIndex, setCommentsByIndex] = useState<Record<number, ImageReviewComment[]>>({});
+  const source = useMemo<ImageLightboxSource>(
+    () => ({ type: "uri", uri: uris[index]! }),
+    [index, uris],
+  );
+  const onChange = useCallback(
+    (updated: ImageReviewComment[]) => {
+      setCommentsByIndex((previous) => ({ ...previous, [index]: updated }));
+    },
+    [index],
+  );
+  const review = useMemo<ImageReviewBinding>(
+    () => ({ comments: commentsByIndex[index] ?? [], onChange }),
+    [commentsByIndex, index, onChange],
+  );
+  const navigation = useMemo<ReviewNavigation>(
+    () => ({
+      index,
+      count: uris.length,
+      otherEdits: false,
+      layout,
+      move: setIndex,
+    }),
+    [index, layout, uris.length],
+  );
+  return (
+    <AttachmentLightbox source={source} onClose={onClose} review={review} navigation={navigation} />
+  );
+}
+
+it("switches between multiple composer draft images using the right-side square toolbar", async () => {
+  await page.viewport(1200, 850);
+  const uris = await Promise.all([
+    createPng(320, 600).then((blob) => URL.createObjectURL(blob)),
+    createPng(560, 420).then((blob) => URL.createObjectURL(blob)),
+  ]);
+  const close = vi.fn();
+  const get = (id: string) => page.getByTestId("image-review-" + id);
+  const rect = (id: string) => get(id).element().getBoundingClientRect();
+  try {
+    await act(async () =>
+      root.render(
+        <CoreRegistriesProvider>
+          <KeyboardRoot>
+            <SafeAreaProvider>
+              <WindowLayoutProvider>
+                <MultiImageComposerReviewHarness uris={uris} onClose={close} />
+              </WindowLayoutProvider>
+            </SafeAreaProvider>
+          </KeyboardRoot>
+        </CoreRegistriesProvider>,
+      ),
+    );
+    await expect.element(get("done")).toHaveTextContent("Done");
+    await expect.element(get("close")).toHaveTextContent("Close");
+    await expect.element(get("previous")).toBeDisabled();
+    await expect.element(get("next")).toBeEnabled();
+    await vi.waitFor(() => {
+      const image = sampleFrame().image!;
+      const dock = rect("toolbar");
+      expect(dock.x - image.x - image.width).toBeGreaterThan(0);
+      expect(dock.x - image.x - image.width).toBeLessThan(30);
+      expect(Math.abs(dock.y + dock.height / 2 - image.y - image.height / 2)).toBeLessThan(2);
+    });
+    const done = rect("done");
+    for (const id of ["close", "navigation"]) {
+      expect(rect(id).height).toBe(done.height);
+      expect(rect(id).width).toBe(done.width);
+      expect(rect(id).x).toBe(done.x);
+    }
+
+    await page.getByTestId("attachment-lightbox-image").click({ position: { x: 25, y: 25 } });
+    await get("comment").fill("draft image 1 note");
+    await get("next").click();
+    await expect.element(get("next")).toBeDisabled();
+    await expect.element(get("previous")).toBeEnabled();
+    await expect.element(get("pin-1")).not.toBeInTheDocument();
+
+    await userEvent.keyboard("{ArrowLeft}");
+    await expect.element(get("pin-1")).toBeVisible();
+
+    await get("close").click();
+    expect(close).toHaveBeenCalledOnce();
+  } finally {
+    uris.forEach((uri) => URL.revokeObjectURL(uri));
   }
 });

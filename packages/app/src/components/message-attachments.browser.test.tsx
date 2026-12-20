@@ -220,6 +220,12 @@ it("opens a sent user image through the chat gallery context when available", as
     .poll(() => container?.querySelector('[aria-label="Open image attachment"]'))
     .not.toBeNull();
   const button = container.querySelector<HTMLElement>('[aria-label="Open image attachment"]');
+  expect(container.textContent).not.toContain("shot.png");
+  expect(container.textContent).not.toContain("PNG");
+  const buttonRect = button?.getBoundingClientRect();
+  expect(buttonRect?.width).toBeGreaterThanOrEqual(48);
+  expect(buttonRect?.height).toBeGreaterThanOrEqual(48);
+  expect(Math.abs((buttonRect?.width ?? 0) - (buttonRect?.height ?? 0))).toBeLessThanOrEqual(1);
   act(() => {
     button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
@@ -230,4 +236,39 @@ it("opens a sent user image through the chat gallery context when available", as
     "message-1",
     "sent-img-1",
   );
+});
+
+it("keeps sent images as square thumbnails alongside compact non-image attachments", async () => {
+  const images = [
+    {
+      id: "sent-img-mixed",
+      storageType: "web-indexeddb" as const,
+      storageKey: "sent-img-mixed",
+      mimeType: "image/png",
+      fileName: "preview.png",
+      createdAt: 1,
+      byteSize: 64,
+    },
+  ];
+  await page.viewport(393, 852);
+  await expect.poll(() => Dimensions.get("window").width).toBe(393);
+  container = document.body.appendChild(document.createElement("div"));
+  root = createRoot(container);
+  act(() =>
+    root?.render(
+      <SentMessage
+        message="Mixed message"
+        attachments={files}
+        images={images}
+        agentId="agent-1"
+        columnWidth={361}
+      />,
+    ),
+  );
+
+  await expect.poll(hasSummary).toBe(true);
+  expect(container.querySelector('[aria-label="Open image attachment"]')).not.toBeNull();
+  expect(container.textContent).not.toContain("preview.png");
+  expectInsideColumn("user-message");
+  expectInsideColumn("attachment-summary");
 });

@@ -1,5 +1,7 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { View } from "react-native";
 import { useTranslation } from "react-i18next";
+import { StyleSheet } from "react-native-unistyles";
 import type { TFunction } from "i18next";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
@@ -7,15 +9,24 @@ import type { AttachmentMetadata } from "@/attachments/types";
 import { getAgentAttachmentPillContent } from "@/attachments/attachment-pill-content";
 import { getSentWorkspaceFileSubtitle } from "@/attachments/workspace-file";
 import { useDaemonUploadedImages } from "@/attachments/use-daemon-uploaded-image";
+import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
+import {
+  AttachmentFrame,
+  AttachmentThumbnail,
+  AttachmentThumbnailPlaceholder,
+} from "@/components/attachment-pill";
 import { CompactAttachments, type AttachmentEntry } from "@/components/compact-attachments";
-import { contentEntry, fileKind, imageEntry } from "@/components/compact-attachments/entries";
+import { contentEntry, fileKind } from "@/components/compact-attachments/entries";
 import type { DaemonUploadedImageAttachment, UserMessageImageAttachment } from "@/types/stream";
 
 function isDaemonUpload(image: UserMessageImageAttachment): image is DaemonUploadedImageAttachment {
   return image.storageType === "daemon-upload";
 }
 
-/** A sent message's images and attachments: see `CompactAttachments`. */
+/**
+ * A sent message's images and attachments: images render as square thumbnails without filenames,
+ * while non-image attachments stay on `CompactAttachments`.
+ */
 export function CompactMessageAttachments({
   images,
   attachments,
@@ -33,37 +44,89 @@ export function CompactMessageAttachments({
   onOpenImage?: (metadata: AttachmentMetadata) => void;
 }) {
   const { t } = useTranslation();
+  const [viewedImage, setViewedImage] = useState<AttachmentMetadata | null>(null);
+  const handleOpenImage = onOpenImage ?? setViewedImage;
+  const viewedImageSource = useMemo<ImageLightboxSource | null>(
+    () => (viewedImage ? { type: "attachment", metadata: viewedImage } : null),
+    [viewedImage],
+  );
+  const closeViewer = useCallback(() => setViewedImage(null), []);
   const uploads = useMemo(() => images.filter(isDaemonUpload), [images]);
   const downloaded = useDaemonUploadedImages({ images: uploads, client, serverId });
-  const entries = useMemo(() => {
+  const resolvedImages = useMemo(() => {
     const downloadedById = new Map(uploads.map((upload, i) => [upload.id, downloaded[i]]));
-    const openLabel = t("composer.attachments.openImage");
-    const untitled = t("composer.attachments.untitledImage");
-    const imageEntries = images.map((image): AttachmentEntry => {
-      const metadata = isDaemonUpload(image) ? (downloadedById.get(image.id) ?? null) : image;
-      return imageEntry({
-        key: `image:${image.id}`,
-        metadata,
-        fileName: image.fileName,
-        mimeType: image.mimeType,
-        untitled,
-        open: metadata ? { type: "image", metadata } : null,
-        openLabel,
-        onRemove: null,
-        removeLabel: "",
-      });
-    });
-    const attachmentEntries = attachments.map((attachment, index) =>
-      sentAttachmentEntry(attachment, index, t),
-    );
-    return [...imageEntries, ...attachmentEntries];
-  }, [attachments, downloaded, images, t, uploads]);
+    return images.map((image) => ({
+      key: `image:${image.id}`,
+      metadata: isDaemonUpload(image) ? (downloadedById.get(image.id) ?? null) : image,
+    }));
+  }, [downloaded, images, uploads]);
+  const attachmentEntries = useMemo(
+    () => attachments.map((attachment, index) => sentAttachmentEntry(attachment, index, t)),
+    [attachments, t],
+  );
+  const openImageLabel = t("composer.attachments.openImage");
+
+  const imageRow =
+    resolvedImages.length > 0 ? (
+      <View style={styles.imageRow} testID="message-image-attachments">
+        {resolvedImages.map(({ key, metadata }) => (
+          <SentMessageImageThumbnail
+            key={key}
+            metadata={metadata}
+            openLabel={openImageLabel}
+            onOpen={handleOpenImage}
+          />
+        ))}
+      </View>
+    ) : null;
+
+  const compactRow =
+    attachmentEntries.length > 0 ? (
+      <CompactAttachments
+        entries={attachmentEntries}
+        availableWidth={availableWidth}
+        onOpenImage={onOpenImage}
+      />
+    ) : null;
+
   return (
-    <CompactAttachments
-      entries={entries}
-      availableWidth={availableWidth}
-      onOpenImage={onOpenImage}
-    />
+    <>
+      {imageRow && compactRow ? (
+        <View style={styles.mixed}>
+          {imageRow}
+          {compactRow}
+        </View>
+      ) : (
+        (imageRow ?? compactRow)
+      )}
+      {onOpenImage ? null : <AttachmentLightbox source={viewedImageSource} onClose={closeViewer} />}
+    </>
+  );
+}
+
+function SentMessageImageThumbnail({
+  metadata,
+  openLabel,
+  onOpen,
+}: {
+  metadata: AttachmentMetadata | null;
+  openLabel: string;
+  onOpen: (metadata: AttachmentMetadata) => void;
+}) {
+  const handlePress = useCallback(() => {
+    if (metadata) onOpen(metadata);
+  }, [metadata, onOpen]);
+  if (!metadata) {
+    return (
+      <AttachmentFrame accessibilityLabel={openLabel}>
+        <AttachmentThumbnailPlaceholder />
+      </AttachmentFrame>
+    );
+  }
+  return (
+    <AttachmentFrame onPress={handlePress} accessibilityLabel={openLabel}>
+      <AttachmentThumbnail metadata={metadata} />
+    </AttachmentFrame>
   );
 }
 
@@ -92,3 +155,15 @@ function sentAttachmentEntry(
       : { type: "other" as const, name: pill.title };
   return contentEntry({ key, content: pill, kind, ...closed });
 }
+
+const styles = StyleSheet.create((theme) => ({
+  mixed: {
+    minWidth: 0,
+    gap: theme.spacing[2],
+  },
+  imageRow: {
+    flexDirection: "row",
+    gap: theme.spacing[2],
+    flexWrap: "wrap",
+  },
+}));
